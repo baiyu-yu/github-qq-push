@@ -118,37 +118,46 @@ export function getWebUIRouter(deps: WebUIDeps) {
   router.post("/api/config", async (req, res) => {
     try {
       const newConfig = req.body;
-      const proto = (newConfig.protocol || "onebot") as
+      const oldConfig = getConfig();
+      const proto = (newConfig.protocol || oldConfig.protocol || "onebot") as
         | "onebot"
         | "milky"
         | "qqbot";
 
-      // Validate the essential shape BEFORE writing to disk, so a malformed
-      // request cannot corrupt config.json.
+      // Preserve existing bots and protocol configurations if omitted
+      if (!newConfig.bots && oldConfig.bots) {
+        newConfig.bots = oldConfig.bots;
+      }
+      if (!newConfig.onebot && oldConfig.onebot) {
+        newConfig.onebot = oldConfig.onebot;
+      }
+      if (!newConfig.milky && oldConfig.milky) {
+        newConfig.milky = oldConfig.milky;
+      }
+      if (!newConfig.qqbot && oldConfig.qqbot) {
+        newConfig.qqbot = oldConfig.qqbot;
+      }
+
+      // Validate the essential shape BEFORE writing to disk
+      const hasBots = Array.isArray(newConfig.bots) && newConfig.bots.length > 0;
       if (
         !newConfig ||
         typeof newConfig !== "object" ||
         !newConfig.github ||
         typeof newConfig.github.webhook_port !== "number" ||
-        (proto === "onebot" &&
-          (!newConfig.onebot || typeof newConfig.onebot.ws_url !== "string")) ||
-        (proto === "milky" &&
-          (!newConfig.milky || typeof newConfig.milky.endpoint !== "string")) ||
-        (proto === "qqbot" &&
-          (!newConfig.qqbot ||
-            typeof newConfig.qqbot.app_id !== "string" ||
-            typeof newConfig.qqbot.app_secret !== "string"))
+        (!hasBots && proto === "onebot" && (!newConfig.onebot || typeof newConfig.onebot.ws_url !== "string")) ||
+        (!hasBots && proto === "milky" && (!newConfig.milky || typeof newConfig.milky.endpoint !== "string")) ||
+        (!hasBots && proto === "qqbot" && (!newConfig.qqbot || typeof newConfig.qqbot.app_id !== "string" || typeof newConfig.qqbot.app_secret !== "string"))
       ) {
         let errorMsg = "配置结构不完整。";
-        if (proto === "milky") {
-          errorMsg =
-            "配置结构不完整：需要 milky.endpoint 和 github.webhook_port。";
-        } else if (proto === "qqbot") {
-          errorMsg =
-            "配置结构不完整：需要 qqbot.app_id、qqbot.app_secret 和 github.webhook_port。";
+        if (!hasBots && proto === "milky") {
+          errorMsg = "配置结构不完整：需要 milky.endpoint 和 github.webhook_port。";
+        } else if (!hasBots && proto === "qqbot") {
+          errorMsg = "配置结构不完整：需要 qqbot.app_id、qqbot.app_secret 和 github.webhook_port。";
+        } else if (!hasBots) {
+          errorMsg = "配置结构不完整：需要 onebot.ws_url 和 github.webhook_port。";
         } else {
-          errorMsg =
-            "配置结构不完整：需要 onebot.ws_url 和 github.webhook_port。";
+          errorMsg = "配置结构不完整：需要 github.webhook_port。";
         }
         res.status(400).json({
           success: false,
@@ -209,7 +218,6 @@ export function getWebUIRouter(deps: WebUIDeps) {
           : [];
       }
 
-      const oldConfig = getConfig();
       const oldProto = (oldConfig.protocol || "onebot") as
         | "onebot"
         | "milky"
@@ -321,12 +329,19 @@ export function getWebUIRouter(deps: WebUIDeps) {
     const botMgr = getBotManager();
     const botsList = (cfg.bots || []).map((b) => {
       const client = botMgr?.getBot(b.id);
+      const state = client
+        ? client.getConnectionState()
+        : { connected: false, stopped: true, attempts: 0, maxAttempts: 5 };
+      const info = client ? client.getBotInfo() : null;
       return {
         ...b,
-        state: client
-          ? client.getConnectionState()
-          : { connected: false, stopped: true, attempts: 0, maxAttempts: 5 },
-        info: client ? client.getBotInfo() : null,
+        connected: state.connected,
+        stopped: state.stopped,
+        attempts: state.attempts,
+        maxAttempts: state.maxAttempts,
+        state,
+        info,
+        botInfo: info,
       };
     });
     res.json(botsList);

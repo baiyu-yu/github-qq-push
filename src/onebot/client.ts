@@ -98,6 +98,13 @@ export class OneBotClient implements IBotClient {
       clearTimeout(this.reconnectTimer);
       this.reconnectTimer = null;
     }
+    if (this.ws) {
+      this.ws.removeAllListeners();
+      try {
+        this.ws.close();
+      } catch (e) {}
+      this.ws = null;
+    }
     console.log("[OneBot] Reconnection manually stopped.");
   }
 

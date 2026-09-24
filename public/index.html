@@ -690,9 +690,9 @@
 
     .bot-instance-card {
       border: 1px solid var(--card-border);
-      border-radius: 6px;
+      border-radius: 8px;
       background: var(--bg);
-      padding: 14px;
+      padding: 16px;
       display: flex;
       flex-direction: column;
       gap: 10px;
@@ -704,6 +704,21 @@
     }
     .bot-instance-card.disabled {
       opacity: 0.65;
+    }
+    .bot-card-actions {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      margin-top: 6px;
+      padding-top: 10px;
+      border-top: 1px solid var(--card-border);
+      flex-wrap: wrap;
+    }
+    .bot-card-actions .btn {
+      padding: 5px 12px;
+      font-size: 13px;
+      border-radius: 6px;
+      line-height: 1.4;
     }
 
     .events-cloud {
@@ -1338,35 +1353,8 @@
          Tab 1: 运行总览 (Overview Tab)
          ======================================================================== -->
     <main id="tab-overview" class="tab-content active">
-      <div class="grid-4">
-        <!-- Metric 1 -->
-        <div class="kpi-card">
-          <div class="kpi-header">
-            <span class="kpi-label">
-              <span>机器人服务</span>
-              <span class="protocol-badge" id="bot-proto-badge">OneBot</span>
-            </span>
-          </div>
-          <div class="kpi-value status-row">
-            <span class="dot" id="dot"></span>
-            <span id="service-status" style="font-size: 16px;">加载中...</span>
-          </div>
-          <div style="margin-top: 8px; display: flex; gap: 6px;">
-            <button id="btn-reconnect" class="btn sm secondary" style="display:none" onclick="triggerAction('reconnect')">重新连接</button>
-            <button id="btn-stop" class="btn sm danger" style="display:none" onclick="triggerAction('stop')">停止重试</button>
-          </div>
-        </div>
-
-        <!-- Metric 2 -->
-        <div class="kpi-card">
-          <div class="kpi-header">
-            <span class="kpi-label">机器人账号身份</span>
-          </div>
-          <div class="kpi-value" id="bot-identity" style="font-size: 15px; word-break: break-all;">等待连接中...</div>
-          <div class="kpi-subtext">在线终端昵称与 QQ 账号</div>
-        </div>
-
-        <!-- Metric 3 -->
+      <div class="grid-3">
+        <!-- Metric 1: Uptime -->
         <div class="kpi-card">
           <div class="kpi-header">
             <span class="kpi-label">持续运行周期</span>
@@ -1375,14 +1363,26 @@
           <div class="kpi-subtext">服务在线稳定运行时长</div>
         </div>
 
-        <!-- Metric 4 -->
+        <!-- Metric 2: Subscriptions -->
         <div class="kpi-card">
           <div class="kpi-header">
-            <span class="kpi-label">订阅与群组监控</span>
+            <span class="kpi-label">GitHub 仓库监控</span>
           </div>
           <div class="kpi-value">
             <span id="sub-count">0</span>
             <span style="font-size: 12.5px; font-weight: normal; color: var(--text-dim);">个仓库</span>
+          </div>
+          <div class="kpi-subtext">实时监听提交与事件推送</div>
+        </div>
+
+        <!-- Metric 3: Push Targets -->
+        <div class="kpi-card">
+          <div class="kpi-header">
+            <span class="kpi-label">推送目标与群组</span>
+          </div>
+          <div class="kpi-value">
+            <span id="target-count">0</span>
+            <span style="font-size: 12.5px; font-weight: normal; color: var(--text-dim);">个目标</span>
           </div>
           <div class="kpi-subtext">
             已禁用推送群组：<span id="disabled-count" style="font-weight: 600; color: var(--text);">0</span> 个
@@ -1397,7 +1397,7 @@
             <h2 class="card-title">协议端连接状态 (Bot Instances)</h2>
             <div class="card-subtitle">已接入协议端的独立运行状态与在线身份</div>
           </div>
-          <div style="display: flex; gap: 8px;">
+          <div style="display: flex; gap: 10px;">
             <button class="btn sm" onclick="openAddBotModal()">+ 添加协议端</button>
             <button class="btn sm secondary" onclick="document.querySelector('[data-tab=tab-bots]').click();">管理协议端</button>
           </div>
@@ -1674,157 +1674,7 @@
          Tab 4: 全局配置 (Global Config Tab)
          ======================================================================== -->
     <main id="tab-config" class="tab-content">
-      <!-- Section 1: Bot Protocol Adapter -->
-      <div class="card">
-        <div class="card-header">
-          <div>
-            <h2 class="card-title">机器人协议适配器设置</h2>
-            <div class="card-subtitle">支持 OneBot v11、Milky 及 QQ 官方开放平台</div>
-          </div>
-        </div>
-
-        <div class="card-body">
-          <div class="protocol-selector" id="proto-selector">
-            <button type="button" class="protocol-opt active" id="proto-opt-onebot" onclick="switchProtocol('onebot')">
-              OneBot v11 (WebSocket)
-            </button>
-            <button type="button" class="protocol-opt" id="proto-opt-milky" onclick="switchProtocol('milky')">
-              Milky (HTTP + WebSocket)
-            </button>
-            <button type="button" class="protocol-opt" id="proto-opt-qqbot" onclick="switchProtocol('qqbot')">
-              QQ 机器人开放平台 (API v2)
-            </button>
-          </div>
-
-          <!-- OneBot -->
-          <div id="section-onebot">
-            <div class="grid-2">
-              <div class="form-group">
-                <label>OneBot WebSocket 服务地址 (WS URL) <span style="color:var(--danger)">*</span></label>
-                <input id="cfg-ob-ws" class="form-control" placeholder="如：ws://127.0.0.1:3001">
-                <div class="input-hint">NapCat / LLOneBot 正向 WebSocket 监听地址</div>
-              </div>
-              <div class="form-group">
-                <label>OneBot 访问令牌 (Access Token)</label>
-                <input id="cfg-ob-token" type="password" class="form-control" placeholder="若未设置请留空">
-                <div class="input-hint">与 OneBot 服务端 accessToken 严格一致</div>
-              </div>
-            </div>
-            <div class="grid-2">
-              <div class="form-group">
-                <label>指令前缀</label>
-                <input id="cfg-ob-prefix" class="form-control" placeholder="/">
-                <div class="input-hint">触发机器人的前缀字符</div>
-              </div>
-              <div class="form-group">
-                <label>Master QQ 账号列表 (每行一个)</label>
-                <textarea id="cfg-ob-masters" class="form-control" placeholder="12345678" rows="2"></textarea>
-                <div class="input-hint">超级管理员拥有最高权限</div>
-              </div>
-            </div>
-          </div>
-
-          <!-- Milky -->
-          <div id="section-milky" style="display:none;">
-            <div class="grid-2">
-              <div class="form-group">
-                <label>Milky 端点地址 (Endpoint URL) <span style="color:var(--danger)">*</span></label>
-                <input id="cfg-milky-endpoint" class="form-control" placeholder="http://127.0.0.1:3000">
-                <div class="input-hint">Milky 服务的 HTTP 地址，系统自动连接 /event 事件流</div>
-              </div>
-              <div class="form-group">
-                <label>Milky 访问令牌 (Access Token)</label>
-                <input id="cfg-milky-token" type="password" class="form-control" placeholder="若未设置请留空">
-              </div>
-            </div>
-            <div class="grid-2">
-              <div class="form-group">
-                <label>指令前缀</label>
-                <input id="cfg-milky-prefix" class="form-control" placeholder="/">
-              </div>
-              <div class="form-group">
-                <label>Master QQ 账号列表 (每行一个)</label>
-                <textarea id="cfg-milky-masters" class="form-control" placeholder="12345678" rows="2"></textarea>
-              </div>
-            </div>
-          </div>
-
-          <!-- QQBot -->
-          <div id="section-qqbot" style="display:none;">
-            <div class="form-group">
-              <label>接入模式</label>
-              <div class="protocol-selector" style="margin-bottom: 6px;">
-                <button type="button" class="protocol-opt active" id="qqbot-mode-opt-ws" onclick="switchQQBotMode('ws')">
-                  WebSocket
-                </button>
-                <button type="button" class="protocol-opt" id="qqbot-mode-opt-webhook" onclick="switchQQBotMode('webhook')">
-                  Webhook
-                </button>
-              </div>
-              <div id="qqbot-mode-hint" class="input-hint">
-                WebSocket 模式：无需公网 IP 或独立域名，本地客户端长连接至 QQ 开放平台网关。
-              </div>
-            </div>
-
-            <div class="grid-2">
-              <div class="form-group">
-                <label>AppID<span style="color:var(--danger)">*</span></label>
-                <input id="cfg-qqbot-appid" class="form-control" placeholder="开放平台 AppID">
-              </div>
-              <div class="form-group">
-                <label>AppSecret<span style="color:var(--danger)">*</span></label>
-                <input id="cfg-qqbot-secret" type="password" class="form-control" placeholder="开放平台 AppSecret">
-              </div>
-            </div>
-
-            <!-- Webhook Specific Box (Hidden in WebSocket mode) -->
-            <div id="qqbot-webhook-box" style="display: none;">
-              <div class="form-group">
-                <label>Webhook 路径</label>
-                <input id="cfg-qqbot-path" class="form-control" placeholder="/qqbot/webhook" oninput="updateQQBotUrlPreview()">
-                <div class="input-hint">本地服务接收腾讯开放平台 HTTP POST 事件回调的端点路径。</div>
-              </div>
-
-              <div class="form-group" id="qqbot-webhook-url-box">
-                <label>QQ 开放平台 Webhook 回调完整地址</label>
-                <div style="display: flex; gap: 6px;">
-                  <input id="cfg-qqbot-computed-url" class="form-control" readonly style="font-family: monospace; background: var(--bg);">
-                  <button class="btn secondary" style="white-space: nowrap;" onclick="copyQQBotWebhookUrl()">复制完整地址</button>
-                </div>
-                <div class="input-hint">填入腾讯开放平台管理端的回调配置中，内置 Ed25519 签名验证。</div>
-              </div>
-            </div>
-
-            <div class="grid-2">
-              <div class="form-group">
-                <label>运行环境</label>
-                <select id="cfg-qqbot-sandbox" class="form-control">
-                  <option value="false">正式环境 (Production)</option>
-                  <option value="true">沙箱环境 (Sandbox 测试)</option>
-                </select>
-              </div>
-              <div class="form-group">
-                <label>指令前缀</label>
-                <input id="cfg-qqbot-prefix" class="form-control" placeholder="/">
-              </div>
-            </div>
-
-            <div class="form-group">
-              <label>Master OpenID 列表 (每行一个)</label>
-              <textarea id="cfg-qqbot-masters" class="form-control" placeholder="用户 OpenID" rows="2"></textarea>
-            </div>
-
-            <div class="callout info">
-              <div>
-                <strong>QQ 官方接口规则：</strong>
-                用户交互消息走被动回复通道，不扣除主动推送每日配额；GitHub 仓库事件走主动推送通道。
-              </div>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      <!-- Section 2: WebUI Security -->
+      <!-- Section 1: WebUI Security -->
       <div class="card">
         <div class="card-header">
           <div>
@@ -2488,81 +2338,7 @@
       showToast(text, isError ? "error" : "success");
     }
 
-    // --- Fixed Protocol Selector Switching (Zero Layout Shift) ---
-    let currentProtocol = "onebot";
-    function switchProtocol(proto) {
-      currentProtocol = proto;
-      const optOb = document.getElementById("proto-opt-onebot");
-      const optMilky = document.getElementById("proto-opt-milky");
-      const optQQ = document.getElementById("proto-opt-qqbot");
-      if (optOb) optOb.classList.toggle("active", proto === "onebot");
-      if (optMilky) optMilky.classList.toggle("active", proto === "milky");
-      if (optQQ) optQQ.classList.toggle("active", proto === "qqbot");
 
-      const secOb = document.getElementById("section-onebot");
-      const secMilky = document.getElementById("section-milky");
-      const secQQ = document.getElementById("section-qqbot");
-      if (secOb) secOb.style.display = proto === "onebot" ? "block" : "none";
-      if (secMilky) secMilky.style.display = proto === "milky" ? "block" : "none";
-      if (secQQ) secQQ.style.display = proto === "qqbot" ? "block" : "none";
-
-      if (proto === "qqbot") {
-        updateQQBotUrlPreview();
-      }
-      if (window.initialConfigLoaded && typeof updateConfigDirtyState === "function") {
-        updateConfigDirtyState();
-      }
-    }
-
-    let currentQQBotMode = "ws";
-    function switchQQBotMode(mode) {
-      currentQQBotMode = mode;
-      const optWs = document.getElementById("qqbot-mode-opt-ws");
-      const optWh = document.getElementById("qqbot-mode-opt-webhook");
-      const hint = document.getElementById("qqbot-mode-hint");
-      const whBox = document.getElementById("qqbot-webhook-box");
-
-      if (optWs) optWs.classList.toggle("active", mode === "ws");
-      if (optWh) optWh.classList.toggle("active", mode === "webhook");
-
-      if (mode === "webhook") {
-        if (whBox) whBox.style.display = "block";
-        if (hint) {
-          hint.textContent = "Webhook 模式：通过腾讯开放平台主动 POST 回调推送事件，支持高并发，需具备公网 IP 或域名并支持 HTTPS。";
-        }
-        updateQQBotUrlPreview();
-      } else {
-        if (whBox) whBox.style.display = "none";
-        if (hint) {
-          hint.textContent = "WebSocket 模式：无需公网 IP 或独立域名，本地客户端长连接至 QQ 开放平台网关。";
-        }
-      }
-      if (window.initialConfigLoaded && typeof updateConfigDirtyState === "function") {
-        updateConfigDirtyState();
-      }
-    }
-
-    function updateQQBotUrlPreview() {
-      const pathInput = document.getElementById("cfg-qqbot-path");
-      const previewInput = document.getElementById("cfg-qqbot-computed-url");
-      if (!previewInput) return;
-      const path = (pathInput?.value || "/qqbot/webhook").trim();
-      const origin = window.location.origin;
-      previewInput.value = `${origin}${path.startsWith("/") ? path : "/" + path}`;
-    }
-
-    function copyQQBotWebhookUrl() {
-      const previewInput = document.getElementById("cfg-qqbot-computed-url");
-      if (previewInput && previewInput.value) {
-        navigator.clipboard.writeText(previewInput.value).then(() => {
-          showToast("已复制 Webhook 回调地址", "success");
-        }).catch(() => {
-          previewInput.select();
-          document.execCommand("copy");
-          showToast("已复制 Webhook 回调地址", "success");
-        });
-      }
-    }
 
     // --- Data Loading ---
     async function loadData() {
@@ -2600,27 +2376,6 @@
         }
 
         if (!window.initialConfigLoaded && currentConfig) {
-          switchProtocol(currentConfig.protocol || "onebot");
-          document.getElementById("cfg-ob-ws").value = currentConfig.onebot?.ws_url || "";
-          document.getElementById("cfg-ob-token").value = currentConfig.onebot?.access_token || "";
-          document.getElementById("cfg-ob-prefix").value = currentConfig.onebot?.command_prefix || "/";
-          document.getElementById("cfg-ob-masters").value = (currentConfig.onebot?.masters || []).join("\n");
-          
-          document.getElementById("cfg-milky-endpoint").value = currentConfig.milky?.endpoint || "http://127.0.0.1:3000";
-          document.getElementById("cfg-milky-token").value = currentConfig.milky?.access_token || "";
-          document.getElementById("cfg-milky-prefix").value = currentConfig.milky?.command_prefix || "/";
-          document.getElementById("cfg-milky-masters").value = (currentConfig.milky?.masters || []).join("\n");
-
-          const qq = currentConfig.qqbot || {};
-          switchQQBotMode(qq.mode || "ws");
-          document.getElementById("cfg-qqbot-appid").value = qq.app_id || "";
-          document.getElementById("cfg-qqbot-secret").value = qq.app_secret || "";
-          document.getElementById("cfg-qqbot-sandbox").value = qq.sandbox ? "true" : "false";
-          document.getElementById("cfg-qqbot-path").value = qq.webhook_path || "/qqbot/webhook";
-          document.getElementById("cfg-qqbot-prefix").value = qq.command_prefix || "/";
-          document.getElementById("cfg-qqbot-masters").value = (qq.masters || []).join("\n");
-          updateQQBotUrlPreview();
-
           document.getElementById("cfg-webui-user").value = currentConfig.webui?.username || "admin";
           document.getElementById("cfg-webui-pass").value = currentConfig.webui?.password || "";
           
@@ -2651,118 +2406,34 @@
         }
       } catch (error) {
         if (error.message !== "Unauthorized") {
-          document.getElementById("service-status").textContent = "无法连接后端";
-          document.getElementById("service-status").style.color = "var(--danger)";
-          document.getElementById("dot").className = "dot offline";
+          const s = document.getElementById("service-status");
+          if (s) {
+            s.textContent = "无法连接后端";
+            s.style.color = "var(--danger)";
+          }
+          const d = document.getElementById("dot");
+          if (d) d.className = "dot offline";
         }
       }
     }
 
     function updateStatus(statusData) {
-      document.getElementById("sub-count").textContent = statusData.subscriptionsCount || 0;
-      document.getElementById("disabled-count").textContent = statusData.disabledGroupsCount || 0;
-      document.getElementById("uptime-display").textContent = formatUptime(statusData.uptime);
+      const subCount = document.getElementById("sub-count");
+      if (subCount) subCount.textContent = statusData.subscriptionsCount || 0;
 
-      const identity = document.getElementById("bot-identity");
-      const protoBadge = document.getElementById("bot-proto-badge");
+      const disabledCount = document.getElementById("disabled-count");
+      if (disabledCount) disabledCount.textContent = statusData.disabledGroupsCount || 0;
 
-      if (statusData.bots && statusData.bots.length > 1) {
-        const connectedCount = statusData.bots.filter(b => b.connected).length;
-        identity.innerHTML = `<b>${connectedCount}/${statusData.bots.length}</b> 台协议端已连接 <span style="font-size:12px;color:var(--text-dim);">[并发多机]</span>`;
-        if (protoBadge) protoBadge.textContent = `多协议端 (${statusData.bots.length})`;
-      } else if (statusData.botInfo) {
-        identity.innerHTML = `${escapeHtml(statusData.botInfo.nickname)} <span style="font-size: 12px; color: var(--text-dim); font-family: monospace;">(${escapeHtml(statusData.botInfo.user_id)})</span>`;
-        const proto = statusData.protocol || "onebot";
-        if (protoBadge) {
-          if (proto === "milky") {
-            protoBadge.textContent = "Milky";
-          } else if (proto === "qqbot") {
-            const modeLabel = statusData.qqbotMode === "webhook" ? "Webhook" : "WS";
-            protoBadge.textContent = `QQ (${modeLabel})`;
-          } else {
-            protoBadge.textContent = "OneBot v11";
-          }
+      const uptime = document.getElementById("uptime-display");
+      if (uptime) uptime.textContent = formatUptime(statusData.uptime);
+
+      const targetCount = document.getElementById("target-count");
+      if (targetCount) {
+        let totalTargets = 0;
+        if (currentConfig && currentConfig.subscriptions) {
+          totalTargets = currentConfig.subscriptions.reduce((sum, s) => sum + (s.targets ? s.targets.length : 0), 0);
         }
-      } else {
-        identity.textContent = "等待连接中...";
-        const proto = statusData.protocol || "onebot";
-        if (protoBadge) {
-          if (proto === "milky") {
-            protoBadge.textContent = "Milky";
-          } else if (proto === "qqbot") {
-            const modeLabel = statusData.qqbotMode === "webhook" ? "Webhook" : "WS";
-            protoBadge.textContent = `QQ (${modeLabel})`;
-          } else {
-            protoBadge.textContent = "OneBot v11";
-          }
-        }
-      }
-
-      const dot = document.getElementById("dot");
-      const text = document.getElementById("service-status");
-      const reconnect = document.getElementById("btn-reconnect");
-      const stop = document.getElementById("btn-stop");
-
-      if (statusData.bots && statusData.bots.length > 1) {
-        const allConnected = statusData.bots.every(b => b.connected);
-        const anyConnected = statusData.bots.some(b => b.connected);
-        const allStopped = statusData.bots.every(b => b.stopped);
-        if (allConnected) {
-          dot.className = "dot";
-          text.textContent = `全部协议端正常运行 (${statusData.bots.length}台)`;
-          text.style.color = "var(--success)";
-          reconnect.style.display = "none";
-          stop.style.display = "none";
-        } else if (anyConnected) {
-          dot.className = "dot warning";
-          text.textContent = `部分协议端重连中 (${statusData.bots.filter(b => b.connected).length}/${statusData.bots.length} 在线)`;
-          text.style.color = "var(--warning)";
-          reconnect.style.display = "none";
-          stop.style.display = "none";
-        } else if (allStopped) {
-          dot.className = "dot offline";
-          text.textContent = "所有协议端已停止";
-          text.style.color = "var(--danger)";
-          reconnect.style.display = "inline-flex";
-          stop.style.display = "none";
-        } else {
-          dot.className = "dot warning";
-          text.textContent = "协议端连接中...";
-          text.style.color = "var(--warning)";
-          reconnect.style.display = "none";
-          stop.style.display = "inline-flex";
-        }
-        return;
-      }
-
-      const st = statusData.botState || statusData.onebotState;
-      if (!st) {
-        dot.className = "dot";
-        text.textContent = "运行中 (Running)";
-        text.style.color = "var(--text)";
-        reconnect.style.display = "none";
-        stop.style.display = "none";
-        return;
-      }
-
-      if (st.connected) {
-        dot.className = "dot";
-        text.textContent = "已连接 (Connected)";
-        text.style.color = "var(--success)";
-        reconnect.style.display = "none";
-        stop.style.display = "none";
-      } else if (st.stopped) {
-        dot.className = "dot offline";
-        text.textContent = `重试已停止 (${st.attempts}/${st.maxAttempts})`;
-        text.style.color = "var(--danger)";
-        reconnect.style.display = "inline-flex";
-        stop.style.display = "none";
-      } else {
-        dot.className = "dot warning";
-        text.textContent = `重试连接中 (${st.attempts}/${st.maxAttempts})`;
-        text.style.color = "var(--warning)";
-        reconnect.style.display = "none";
-        stop.style.display = "inline-flex";
+        targetCount.textContent = totalTargets;
       }
     }
 
@@ -2774,25 +2445,31 @@
         return;
       }
       container.innerHTML = bots.map(b => {
+        const connState = b.state || b || {};
+        const isConnected = !!(connState.connected ?? b.connected);
+        const isStopped = !!(connState.stopped ?? b.stopped);
+        const botInfo = b.info || b.botInfo || connState.info || connState.botInfo;
+        const isEnabled = b.enabled !== false;
+
         let dotClass = "dot warning";
         let statusText = "连接中";
         let statusColor = "var(--warning)";
-        if (b.enabled === false) {
+        if (!isEnabled) {
           dotClass = "dot offline";
           statusText = "已停用";
           statusColor = "var(--text-dim)";
-        } else if (b.connected) {
+        } else if (isConnected) {
           dotClass = "dot";
           statusText = "已连接";
           statusColor = "var(--success)";
-        } else if (b.stopped) {
+        } else if (isStopped) {
           dotClass = "dot offline";
           statusText = "停止重试";
           statusColor = "var(--danger)";
         }
 
         const protoName = b.protocol === "qqbot" ? "QQ 官方平台" : (b.protocol === "milky" ? "Milky" : "OneBot 11");
-        const accountInfo = b.botInfo ? `${escapeHtml(b.botInfo.nickname)} (${escapeHtml(b.botInfo.user_id)})` : (b.enabled === false ? "实例已停用" : "等待连接...");
+        const accountInfo = botInfo ? `${escapeHtml(botInfo.nickname)} (${escapeHtml(botInfo.user_id)})` : (isEnabled ? "等待连接..." : "实例已停用");
 
         return `
           <div style="padding: 12px 14px; border: 1px solid var(--card-border); border-radius: 8px; background: var(--bg); display: flex; flex-direction: column; justify-content: space-between; gap: 8px;">
@@ -2836,6 +2513,13 @@
       container.innerHTML = items.map(bot => {
         const st = statusMap.get(bot.id) || {};
         const isEnabled = bot.enabled !== false;
+        const connState = st.state || st || {};
+        const isConnected = !!(connState.connected ?? st.connected ?? bot.connected);
+        const isStopped = !!(connState.stopped ?? st.stopped ?? bot.stopped);
+        const attempts = connState.attempts ?? st.attempts ?? bot.attempts ?? 0;
+        const maxAttempts = connState.maxAttempts ?? st.maxAttempts ?? bot.maxAttempts ?? 10;
+        const botInfo = st.info || st.botInfo || connState.info || connState.botInfo || bot.info || bot.botInfo;
+
         let dotClass = "dot warning";
         let statusLabel = "连接中...";
         let statusColor = "var(--warning)";
@@ -2844,17 +2528,17 @@
           dotClass = "dot offline";
           statusLabel = "已停用 (Disabled)";
           statusColor = "var(--text-dim)";
-        } else if (st.connected) {
+        } else if (isConnected) {
           dotClass = "dot";
           statusLabel = "已连接 (Connected)";
           statusColor = "var(--success)";
-        } else if (st.stopped) {
+        } else if (isStopped) {
           dotClass = "dot offline";
-          statusLabel = `重试已停止 (${st.attempts || 0}/${st.maxAttempts || 10})`;
+          statusLabel = `重试已停止 (${attempts}/${maxAttempts})`;
           statusColor = "var(--danger)";
         } else {
           dotClass = "dot warning";
-          statusLabel = `正在连接/重试 (${st.attempts || 0}/${st.maxAttempts || 10})`;
+          statusLabel = `正在连接/重试 (${attempts}/${maxAttempts})`;
           statusColor = "var(--warning)";
         }
 
@@ -2870,17 +2554,14 @@
           detailSummary = `WS: ${escapeHtml(bot.onebot?.ws_url || '-')}`;
         }
 
-        const accountStr = st.botInfo ? `${escapeHtml(st.botInfo.nickname)} (${escapeHtml(st.botInfo.user_id)})` : (isEnabled ? "未获取到在线账号" : "实例已禁用");
+        const accountStr = botInfo ? `${escapeHtml(botInfo.nickname)} (${escapeHtml(botInfo.user_id)})` : (isEnabled ? "未获取到在线账号" : "实例已禁用");
 
         let actionButtonsHtml = `
           <button class="btn sm secondary" onclick="openEditBotModal('${escapeHtml(bot.id)}')">编辑配置</button>
+          <button class="btn sm secondary" onclick="reconnectBotInstance('${escapeHtml(bot.id)}')">${isConnected ? '重连' : '重试'}</button>
         `;
-        if (isEnabled) {
-          if (st.connected || st.stopped) {
-            actionButtonsHtml += `<button class="btn sm secondary" onclick="reconnectBotInstance('${escapeHtml(bot.id)}')">重连</button>`;
-          } else {
-            actionButtonsHtml += `<button class="btn sm secondary" onclick="stopBotInstance('${escapeHtml(bot.id)}')">停止</button>`;
-          }
+        if (isEnabled && !isStopped) {
+          actionButtonsHtml += `<button class="btn sm secondary" onclick="stopBotInstance('${escapeHtml(bot.id)}')">停止</button>`;
         }
         actionButtonsHtml += `<button class="btn sm danger" onclick="deleteBotInstance('${escapeHtml(bot.id)}')">删除</button>`;
 
@@ -3010,7 +2691,7 @@
           const isGroup = target.type === "group";
           const botPill = target.botId
             ? `<span class="target-bot-pill">🤖 ${escapeHtml(getBotDisplayName(target.botId))}</span>`
-            : `<span class="target-bot-pill broadcast">🌐 全部协议端 (广播)</span>`;
+            : `<span class="target-bot-pill broadcast">全部协议端 (广播)</span>`;
 
           return `
             <div class="target-item">
@@ -3114,22 +2795,6 @@
 
     function getConfigSnapshot() {
       return {
-        protocol: currentProtocol,
-        qqbotMode: currentQQBotMode,
-        obWs: document.getElementById("cfg-ob-ws")?.value || "",
-        obToken: document.getElementById("cfg-ob-token")?.value || "",
-        obPrefix: document.getElementById("cfg-ob-prefix")?.value || "",
-        obMasters: document.getElementById("cfg-ob-masters")?.value || "",
-        milkyEndpoint: document.getElementById("cfg-milky-endpoint")?.value || "",
-        milkyToken: document.getElementById("cfg-milky-token")?.value || "",
-        milkyPrefix: document.getElementById("cfg-milky-prefix")?.value || "",
-        milkyMasters: document.getElementById("cfg-milky-masters")?.value || "",
-        qqAppId: document.getElementById("cfg-qqbot-appid")?.value || "",
-        qqSecret: document.getElementById("cfg-qqbot-secret")?.value || "",
-        qqSandbox: document.getElementById("cfg-qqbot-sandbox")?.value || "",
-        qqPath: document.getElementById("cfg-qqbot-path")?.value || "",
-        qqPrefix: document.getElementById("cfg-qqbot-prefix")?.value || "",
-        qqMasters: document.getElementById("cfg-qqbot-masters")?.value || "",
         webuiUser: document.getElementById("cfg-webui-user")?.value || "",
         webuiPass: document.getElementById("cfg-webui-pass")?.value || "",
         ghPort: document.getElementById("cfg-gh-port")?.value || "",
@@ -3150,26 +2815,10 @@
 
     function applyConfigSnapshot(snap) {
       if (!snap) return;
-      if (snap.protocol) switchProtocol(snap.protocol);
-      if (snap.qqbotMode) switchQQBotMode(snap.qqbotMode);
       const setVal = (id, val) => {
         const el = document.getElementById(id);
         if (el) el.value = val ?? "";
       };
-      setVal("cfg-ob-ws", snap.obWs);
-      setVal("cfg-ob-token", snap.obToken);
-      setVal("cfg-ob-prefix", snap.obPrefix);
-      setVal("cfg-ob-masters", snap.obMasters);
-      setVal("cfg-milky-endpoint", snap.milkyEndpoint);
-      setVal("cfg-milky-token", snap.milkyToken);
-      setVal("cfg-milky-prefix", snap.milkyPrefix);
-      setVal("cfg-milky-masters", snap.milkyMasters);
-      setVal("cfg-qqbot-appid", snap.qqAppId);
-      setVal("cfg-qqbot-secret", snap.qqSecret);
-      setVal("cfg-qqbot-sandbox", snap.qqSandbox);
-      setVal("cfg-qqbot-path", snap.qqPath);
-      setVal("cfg-qqbot-prefix", snap.qqPrefix);
-      setVal("cfg-qqbot-masters", snap.qqMasters);
       setVal("cfg-webui-user", snap.webuiUser);
       setVal("cfg-webui-pass", snap.webuiPass);
       setVal("cfg-gh-port", snap.ghPort);
@@ -3185,7 +2834,6 @@
       setVal("cfg-render-maxqueuesize", snap.renderMaxQueue);
       setVal("cfg-render-maxscreenshotheight", snap.renderMaxShotHeight);
       setVal("cfg-render-theme", snap.renderTheme);
-      updateQQBotUrlPreview();
     }
 
     function recordConfigBaseline() {
@@ -3229,34 +2877,6 @@
     // --- Save Global Settings ---
     function saveGlobalSettings() {
       if (!currentConfig) return;
-      currentConfig.protocol = currentProtocol;
-      
-      // OneBot
-      currentConfig.onebot = currentConfig.onebot || {};
-      currentConfig.onebot.ws_url = document.getElementById("cfg-ob-ws").value.trim();
-      currentConfig.onebot.access_token = document.getElementById("cfg-ob-token").value;
-      currentConfig.onebot.command_prefix = document.getElementById("cfg-ob-prefix").value || "/";
-      const rawMasters = document.getElementById("cfg-ob-masters").value;
-      currentConfig.onebot.masters = rawMasters.split(/[\s,]+/).map(v => v.trim()).filter(Boolean);
-
-      // Milky
-      currentConfig.milky = currentConfig.milky || {};
-      currentConfig.milky.endpoint = document.getElementById("cfg-milky-endpoint").value.trim() || "http://127.0.0.1:3000";
-      currentConfig.milky.access_token = document.getElementById("cfg-milky-token").value;
-      currentConfig.milky.command_prefix = document.getElementById("cfg-milky-prefix").value || "/";
-      const rawMilkyMasters = document.getElementById("cfg-milky-masters").value;
-      currentConfig.milky.masters = rawMilkyMasters.split(/[\s,]+/).map(v => v.trim()).filter(Boolean);
-
-      // QQBot
-      currentConfig.qqbot = currentConfig.qqbot || {};
-      currentConfig.qqbot.mode = currentQQBotMode;
-      currentConfig.qqbot.app_id = document.getElementById("cfg-qqbot-appid").value.trim();
-      currentConfig.qqbot.app_secret = document.getElementById("cfg-qqbot-secret").value.trim();
-      currentConfig.qqbot.sandbox = document.getElementById("cfg-qqbot-sandbox").value === "true";
-      currentConfig.qqbot.webhook_path = document.getElementById("cfg-qqbot-path").value.trim() || "/qqbot/webhook";
-      currentConfig.qqbot.command_prefix = document.getElementById("cfg-qqbot-prefix").value || "/";
-      const rawQQMasters = document.getElementById("cfg-qqbot-masters").value;
-      currentConfig.qqbot.masters = rawQQMasters.split(/[\s,]+/).map(v => v.trim()).filter(Boolean);
 
       // WebUI
       currentConfig.webui = currentConfig.webui || {};

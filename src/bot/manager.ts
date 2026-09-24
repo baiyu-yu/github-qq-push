@@ -133,6 +133,10 @@ export class BotManager implements IBotClient {
   public reconnectBot(id: string): boolean {
     const bot = this.bots.get(id);
     if (!bot) return false;
+    const cfg = this.botConfigs.get(id);
+    if (cfg && cfg.enabled === false) {
+      cfg.enabled = true;
+    }
     bot.forceReconnect();
     return true;
   }
@@ -202,18 +206,30 @@ export class BotManager implements IBotClient {
     name: string;
     protocol: BotProtocol;
     enabled: boolean;
+    connected: boolean;
+    stopped: boolean;
+    attempts: number;
+    maxAttempts: number;
     state: BotConnectionState;
     info: BotInfo | null;
+    botInfo: BotInfo | null;
   }> {
     return Array.from(this.bots.entries()).map(([id, bot]) => {
       const cfg = this.botConfigs.get(id);
+      const state = bot.getConnectionState();
+      const info = bot.getBotInfo();
       return {
         id,
         name: bot.name,
         protocol: bot.protocol,
         enabled: cfg?.enabled !== false,
-        state: bot.getConnectionState(),
-        info: bot.getBotInfo(),
+        connected: state.connected,
+        stopped: state.stopped,
+        attempts: state.attempts,
+        maxAttempts: state.maxAttempts,
+        state,
+        info,
+        botInfo: info,
       };
     });
   }

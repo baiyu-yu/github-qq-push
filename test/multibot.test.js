@@ -291,6 +291,10 @@ test("WebUI REST API endpoints allow CRUD operations on bot instances", async ()
     const dataGet = await resGet.json();
     assert.strictEqual(resGet.status, 200);
     assert.ok(Array.isArray(dataGet));
+    assert.strictEqual(typeof dataGet[0].connected, "boolean");
+    assert.strictEqual(typeof dataGet[0].stopped, "boolean");
+    assert.strictEqual(typeof dataGet[0].attempts, "number");
+    assert.strictEqual(dataGet[0].botInfo !== undefined, true);
 
     // 2. POST /api/bots (Add new bot)
     const resPost = await fetch(`${baseUrl}/bots`, {
@@ -326,7 +330,28 @@ test("WebUI REST API endpoints allow CRUD operations on bot instances", async ()
     assert.strictEqual(dataPut.success, true);
     assert.strictEqual(botManager.getBot("new_bot_3").name, "已修改名称");
 
-    // 4. DELETE /api/bots/:id (Delete bot)
+    // 4. POST /api/bots/:id/reconnect auto-enables disabled bot
+    const resRec = await fetch(`${baseUrl}/bots/new_bot_3/reconnect`, {
+      method: "POST",
+    });
+    const dataRec = await resRec.json();
+    assert.strictEqual(resRec.status, 200);
+    assert.strictEqual(dataRec.success, true);
+
+    // 5. POST /api/config without legacy bot fields succeeds in multi-bot mode
+    const resCfg = await fetch(`${baseUrl}/config`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        github: { webhook_port: 7890 },
+        webui: { username: "admin", password: "" },
+      }),
+    });
+    const dataCfg = await resCfg.json();
+    assert.strictEqual(resCfg.status, 200);
+    assert.strictEqual(dataCfg.success, true);
+
+    // 6. DELETE /api/bots/:id (Delete bot)
     const resDel = await fetch(`${baseUrl}/bots/new_bot_3`, {
       method: "DELETE",
     });
