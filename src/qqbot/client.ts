@@ -173,6 +173,7 @@ export class QQBotClient implements IBotClient {
     for (const url of endpoints) {
       try {
         const resp = await fetch(url, {
+          signal: AbortSignal.timeout(30000),
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
@@ -355,6 +356,7 @@ export class QQBotClient implements IBotClient {
       const token = await this.getAccessToken();
       const url = `${this.getApiBaseUrl()}/users/@me`;
       const resp = await fetch(url, {
+          signal: AbortSignal.timeout(30000),
         headers: {
           Authorization: `QQBot ${token}`,
         },
@@ -505,6 +507,7 @@ export class QQBotClient implements IBotClient {
       console.log(`[QQBot] Requesting gateway from ${apiUrl}...`);
 
       const resp = await fetch(apiUrl, {
+        signal: AbortSignal.timeout(30000),
         headers: {
           Authorization: `QQBot ${token}`,
         },
@@ -858,6 +861,7 @@ export class QQBotClient implements IBotClient {
       }
 
       const resp = await fetch(url, {
+          signal: AbortSignal.timeout(30000),
         method: "POST",
         headers: {
           Authorization: `QQBot ${token}`,
@@ -884,6 +888,7 @@ export class QQBotClient implements IBotClient {
       }
     } catch (e: any) {
       console.error(`[QQBot] Failed to send text to group ${groupId}:`, e.message);
+      throw e;
     }
   }
 
@@ -908,6 +913,7 @@ export class QQBotClient implements IBotClient {
         // --- Passive message flow (被动消息) ---
         const uploadUrl = `${this.getApiBaseUrl()}/v2/groups/${groupId}/files`;
         const uploadResp = await fetch(uploadUrl, {
+          signal: AbortSignal.timeout(30000),
           method: "POST",
           headers: {
             Authorization: `QQBot ${token}`,
@@ -936,6 +942,7 @@ export class QQBotClient implements IBotClient {
         const msgUrl = `${this.getApiBaseUrl()}/v2/groups/${groupId}/messages`;
         const seq = options.msgSeq ?? this.getNextMsgSeq(options.msgId);
         const msgResp = await fetch(msgUrl, {
+          signal: AbortSignal.timeout(30000),
           method: "POST",
           headers: {
             Authorization: `QQBot ${token}`,
@@ -967,6 +974,7 @@ export class QQBotClient implements IBotClient {
         // --- Active message flow (主动推送) ---
         const url = `${this.getApiBaseUrl()}/v2/groups/${groupId}/files`;
         const resp = await fetch(url, {
+          signal: AbortSignal.timeout(30000),
           method: "POST",
           headers: {
             Authorization: `QQBot ${token}`,
@@ -1000,7 +1008,9 @@ export class QQBotClient implements IBotClient {
       if (fallbackText) {
         console.log(`[QQBot] Falling back to text message for group ${groupId}...`);
         await this.sendGroupText(groupId, fallbackText, options);
+        return;
       }
+      throw e;
     }
   }
 
@@ -1030,6 +1040,7 @@ export class QQBotClient implements IBotClient {
       }
 
       const resp = await fetch(url, {
+          signal: AbortSignal.timeout(30000),
         method: "POST",
         headers: {
           Authorization: `QQBot ${token}`,
@@ -1056,6 +1067,7 @@ export class QQBotClient implements IBotClient {
       }
     } catch (e: any) {
       console.error(`[QQBot] Failed to send text to user ${userId}:`, e.message);
+      throw e;
     }
   }
 
@@ -1080,6 +1092,7 @@ export class QQBotClient implements IBotClient {
         // --- Passive message flow (被动消息) ---
         const uploadUrl = `${this.getApiBaseUrl()}/v2/users/${userId}/files`;
         const uploadResp = await fetch(uploadUrl, {
+          signal: AbortSignal.timeout(30000),
           method: "POST",
           headers: {
             Authorization: `QQBot ${token}`,
@@ -1108,6 +1121,7 @@ export class QQBotClient implements IBotClient {
         const msgUrl = `${this.getApiBaseUrl()}/v2/users/${userId}/messages`;
         const seq = options.msgSeq ?? this.getNextMsgSeq(options.msgId);
         const msgResp = await fetch(msgUrl, {
+          signal: AbortSignal.timeout(30000),
           method: "POST",
           headers: {
             Authorization: `QQBot ${token}`,
@@ -1139,6 +1153,7 @@ export class QQBotClient implements IBotClient {
         // --- Active message flow (主动推送) ---
         const url = `${this.getApiBaseUrl()}/v2/users/${userId}/files`;
         const resp = await fetch(url, {
+          signal: AbortSignal.timeout(30000),
           method: "POST",
           headers: {
             Authorization: `QQBot ${token}`,
@@ -1172,7 +1187,9 @@ export class QQBotClient implements IBotClient {
       if (fallbackText) {
         console.log(`[QQBot] Falling back to text message for user ${userId}...`);
         await this.sendPrivateText(userId, fallbackText, options);
+        return;
       }
+      throw e;
     }
   }
 
@@ -1236,6 +1253,7 @@ export class QQBotClient implements IBotClient {
     const url = `${this.getApiBaseUrl()}${endpoint}`;
 
     const resp = await fetch(url, {
+          signal: AbortSignal.timeout(30000),
       method: "POST",
       headers: {
         Authorization: `QQBot ${token}`,

@@ -1,6 +1,7 @@
 import puppeteer, { Browser } from "puppeteer";
 import * as path from "path";
 import * as fs from "fs";
+import { createHash } from "crypto";
 import { marked } from "marked";
 import sanitizeHtml from "sanitize-html";
 import { getConfig } from "../config";
@@ -26,7 +27,97 @@ marked.use({
 });
 
 let browser: Browser | null = null;
+let browserLaunch: Promise<void> | null = null;
 let activeRenders = 0;
+const AVATAR_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+const MAX_AVATARS = 256;
+const MAX_AVATAR_BYTES = 2 * 1024 * 1024;
+const fallbackAvatar = `data:image/svg+xml;base64,${Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="80" height="80" viewBox="0 0 80 80"><rect width="80" height="80" fill="#30363d"/><circle cx="40" cy="29" r="14" fill="#8b949e"/><path d="M14 76a26 26 0 0 1 52 0" fill="#8b949e"/></svg>').toString("base64")}`;
+const avatarCache = new Map<string, { bytes: Buffer; timestamp: number }>();
+const avatarLoads = new Map<string, Promise<string>>();
+
+function avatarMime(bytes: Buffer): string | null {
+  if (bytes.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))) return "image/png";
+  if (bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return "image/jpeg";
+  if (/^GIF8[79]a$/.test(bytes.subarray(0, 6).toString())) return "image/gif";
+  if (bytes.subarray(0, 4).toString() === "RIFF" && bytes.subarray(8, 12).toString() === "WEBP") return "image/webp";
+  return null;
+}
+
+async function cachedAvatar(url: string): Promise<string> {
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return fallbackAvatar;
+  }
+  if (parsed.protocol !== "https:" || parsed.hostname !== "avatars.githubusercontent.com" || parsed.port || parsed.username || parsed.password) {
+    return url;
+  }
+  const cacheDir = path.resolve(process.cwd(), "data", "avatars");
+  const cachePath = path.join(cacheDir, createHash("sha256").update(url).digest("hex"));
+  const key = cachePath;
+  const toDataUrl = (bytes: Buffer) => `data:${avatarMime(bytes)};base64,${bytes.toString("base64")}`;
+  let cached = avatarCache.get(key);
+  if (!cached) {
+    try {
+      const stat = await fs.promises.stat(cachePath);
+      if (stat.size <= MAX_AVATAR_BYTES) {
+        const bytes = await fs.promises.readFile(cachePath);
+        if (avatarMime(bytes)) cached = { bytes, timestamp: stat.mtimeMs };
+      }
+    } catch {}
+  }
+  if (cached && Date.now() - cached.timestamp < AVATAR_TTL_MS) {
+    avatarCache.set(key, cached);
+    if (avatarCache.size > MAX_AVATARS) avatarCache.delete(avatarCache.keys().next().value!);
+    return toDataUrl(cached.bytes);
+  }
+  const pending = avatarLoads.get(key);
+  if (pending) return pending;
+  const loading = (async () => {
+    try {
+      const response = await fetch(url, { signal: AbortSignal.timeout(8000), redirect: "error" });
+      if (!response.ok || !response.body) throw new Error(`HTTP ${response.status}`);
+      const chunks: Buffer[] = [];
+      let size = 0;
+      const reader = response.body.getReader();
+      try {
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          size += value.length;
+          if (size > MAX_AVATAR_BYTES) throw new Error("Avatar exceeds size limit");
+          chunks.push(Buffer.from(value));
+        }
+      } finally {
+        await reader.cancel().catch(() => {});
+      }
+      const bytes = Buffer.concat(chunks);
+      if (!avatarMime(bytes)) throw new Error("Unsupported avatar image format");
+      avatarCache.set(key, { bytes, timestamp: Date.now() });
+      if (avatarCache.size > MAX_AVATARS) avatarCache.delete(avatarCache.keys().next().value!);
+      try {
+        await fs.promises.mkdir(cacheDir, { recursive: true });
+        await fs.promises.writeFile(cachePath, bytes);
+        const files = await fs.promises.readdir(cacheDir);
+        const entries = await Promise.all(files.filter((file) => /^[a-f0-9]{64}$/.test(file)).map(async (file) => ({ file, stat: await fs.promises.stat(path.join(cacheDir, file)) })));
+        entries.sort((a, b) => b.stat.mtimeMs - a.stat.mtimeMs);
+        await Promise.all(entries.slice(MAX_AVATARS).map(({ file }) => fs.promises.unlink(path.join(cacheDir, file))));
+      } catch (e: any) {
+        console.warn("[Renderer] Avatar disk cache unavailable:", e.message);
+      }
+      return toDataUrl(bytes);
+    } catch (e: any) {
+      console.warn("[Renderer] Avatar unavailable, using cached image or local placeholder:", e.message);
+      return cached ? toDataUrl(cached.bytes) : fallbackAvatar;
+    } finally {
+      avatarLoads.delete(key);
+    }
+  })();
+  avatarLoads.set(key, loading);
+  return loading;
+}
 const renderQueue: (() => void)[] = [];
 
 const DEFAULT_CONCURRENCY = 2;
@@ -51,14 +142,15 @@ async function withRenderSlot<T>(fn: () => Promise<T>): Promise<T> {
       throw new Error("Render queue is full, falling back to text");
     }
     await new Promise<void>((resolve) => renderQueue.push(resolve));
+  } else {
+    activeRenders++;
   }
-  activeRenders++;
   try {
     return await fn();
   } finally {
-    activeRenders--;
     const next = renderQueue.shift();
     if (next) next();
+    else activeRenders--;
   }
 }
 
@@ -66,25 +158,26 @@ async function withRenderSlot<T>(fn: () => Promise<T>): Promise<T> {
  * Initialize the Puppeteer browser singleton.
  */
 export async function initRenderer(): Promise<void> {
-  if (browser) return;
-  
-  const launchOptions: any = {
-    headless: true,
-    args: [
-      "--no-sandbox",
-      "--disable-setuid-sandbox",
-      "--disable-gpu",
-      "--disable-dev-shm-usage",
-    ],
-  };
-  
-  // Use custom Chrome path if specified in environment
-  if (process.env.PUPPETEER_EXECUTABLE_PATH) {
-    launchOptions.executablePath = process.env.PUPPETEER_EXECUTABLE_PATH;
+  if (browser?.connected) return;
+  if (!browserLaunch) {
+    browserLaunch = (async () => {
+      const launched = await puppeteer.launch({
+        headless: true,
+        args: ["--no-sandbox", "--disable-setuid-sandbox", "--disable-gpu", "--disable-dev-shm-usage"],
+        executablePath: process.env.PUPPETEER_EXECUTABLE_PATH,
+      });
+      browser = launched;
+      launched.on("disconnected", () => {
+        if (browser === launched) browser = null;
+      });
+      console.log("[Renderer] Puppeteer browser launched");
+    })();
   }
-  
-  browser = await puppeteer.launch(launchOptions);
-  console.log("[Renderer] Puppeteer browser launched");
+  try {
+    await browserLaunch;
+  } finally {
+    browserLaunch = null;
+  }
 }
 
 /**
@@ -104,31 +197,14 @@ export async function closeRenderer(): Promise<void> {
  * Content in user data (such as code snippets containing {{foo}}) is preserved.
  */
 export function fillTemplate(html: string, data: Record<string, any>): string {
-  // 1. Identify all placeholders present in the raw template before data injection.
-  const templatePlaceholders = new Set<string>();
-  const matches = html.matchAll(/\{\{\{?\s*([a-zA-Z0-9_]+)\s*\}\}\}?/g);
-  for (const m of matches) {
-    templatePlaceholders.add(m[1]);
-  }
-
-  // 2. Build a lookup map of provided data (case-insensitive keys)
   const dataLookup = new Map<string, any>();
   for (const [k, v] of Object.entries(data)) {
     dataLookup.set(k.toLowerCase(), v);
   }
-
-  // 3. Replace all template placeholders with their corresponding data value or empty string.
-  // Use a function replacement so `$&`, `$'`, `$$` in user content
-  // are not interpreted as replacement patterns.
-  let rendered = html;
-  for (const placeholderKey of templatePlaceholders) {
-    const val = dataLookup.get(placeholderKey.toLowerCase());
-    const replacement = val !== undefined && val !== null ? String(val) : "";
-    const reg = new RegExp(`\\{\\{\\{?\\s*${placeholderKey}\\s*\\}\\}\\}?`, "gi");
-    rendered = rendered.replace(reg, () => replacement);
-  }
-
-  return rendered;
+  return html.replace(/\{\{\{?\s*([a-zA-Z0-9_]+)\s*\}\}\}?/g, (_, key: string) => {
+    const val = dataLookup.get(key.toLowerCase());
+    return val === undefined || val === null ? "" : String(val);
+  });
 }
 
 /**
@@ -139,10 +215,6 @@ export async function renderTemplate(
   data: Record<string, any>,
   options: { fullPage?: boolean; width?: number } = {}
 ): Promise<string> {
-  if (!browser) {
-    await initRenderer();
-  }
-
   // Resolve templates folder from project root
   const templateDir = path.resolve(process.cwd(), "src", "renderer", "templates");
   const templatePath = path.join(templateDir, `${templateName}.html`);
@@ -161,24 +233,24 @@ export async function renderTemplate(
   }
   html = html.replace("/* %%COMMON_CSS%% */", css);
 
-  // Inject data into placeholders
-  html = fillTemplate(html, data);
-
   const config = getConfig();
   const renderCfg = config.render || { image_quality: 90, max_height: 8000, theme: "dark" };
   const theme = renderCfg.theme || "dark";
   html = html.replace("<body>", `<body class="${theme}-theme">`);
 
     return await withRenderSlot(async () => {
+      const renderedData = { ...data };
+      if (data.avatarUrl !== undefined) renderedData.avatarUrl = escapeHtml(await cachedAvatar(String(data.avatarUrl)));
+      const renderedHtml = fillTemplate(html, renderedData);
+      await initRenderer();
       const page = await browser!.newPage();
       try {
         const viewportWidth = options.width || 800;
         await page.setViewport({ width: viewportWidth, height: 100, deviceScaleFactor: 2 });
-        // Parse the DOM first, then wait a bounded amount of time for remote
-        // resources (avatars). Waiting for a full network idle can hang for
-        // 15s when a CDN is slow/unreachable (e.g. no Google Fonts access),
-        // which is unacceptable for every single card render.
-        await page.setContent(html, { waitUntil: "domcontentloaded", timeout: 15000 });
+        await page.emulateTimezone("Asia/Shanghai");
+        await page.setJavaScriptEnabled(false);
+        await page.setContent(renderedHtml, { waitUntil: "domcontentloaded", timeout: 15000 });
+        await page.setJavaScriptEnabled(true);
 
         // Check if page contains .mermaid diagrams and render them via local Mermaid
         const hasMermaid = await page.evaluate(() => !!document.querySelector(".mermaid"));
@@ -203,7 +275,7 @@ export async function renderTemplate(
                   m.initialize({
                     startOnLoad: false,
                     theme: isDark ? "dark" : "default",
-                    securityLevel: "loose",
+                    securityLevel: "strict",
                     fontFamily:
                       "-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif",
                     themeVariables: isDark
@@ -219,9 +291,15 @@ export async function renderTemplate(
                         }
                       : undefined,
                   });
-                  await m.run({
-                    querySelector: ".mermaid",
-                  });
+                  for (const node of Array.from(document.querySelectorAll<HTMLElement>(".mermaid"))) {
+                    const source = node.textContent || "";
+                    if (await m.parse(source, { suppressErrors: true })) {
+                      await m.run({ nodes: [node] });
+                    } else {
+                      node.classList.remove("mermaid");
+                      console.warn("[Renderer] Invalid Mermaid diagram, preserving source");
+                    }
+                  }
                 }
               });
             }
@@ -230,85 +308,46 @@ export async function renderTemplate(
           }
         }
 
-        await page.evaluate(
-          () =>
-            new Promise<void>((resolve) => {
-              const imgs = Array.from(document.images);
-              if (imgs.length === 0) {
-                resolve();
-                return;
-              }
-
-              // Trigger inline onerror handler if an image completed with 0 naturalWidth (404/broken)
-              imgs.forEach((img) => {
-                if (img.complete && img.naturalWidth === 0 && img.getAttribute("onerror")) {
-                  const onerrorStr = img.getAttribute("onerror");
-                  if (onerrorStr) {
-                    try {
-                      new Function(onerrorStr).call(img);
-                    } catch (_) {}
-                  }
-                }
-              });
-
-              let resolved = false;
-              const finish = () => {
-                if (!resolved) {
-                  resolved = true;
-                  resolve();
-                }
-              };
-              const timer = setTimeout(finish, 3000);
-              let remaining = imgs.length;
-
-              const checkDone = () => {
-                remaining--;
-                if (remaining <= 0) {
-                  clearTimeout(timer);
-                  finish();
-                }
-              };
-
-              imgs.forEach((img) => {
-                if (img.complete && img.naturalWidth > 0) {
-                  remaining--;
-                } else {
-                  img.addEventListener("load", checkDone, { once: true });
-                  img.addEventListener("error", checkDone, { once: true });
-                }
-              });
-              if (remaining <= 0) {
-                clearTimeout(timer);
-                finish();
-              }
-            })
-        );
+        await page.evaluate(async (avatarPlaceholder) => {
+          const waitForImage = async (img: HTMLImageElement) => {
+            img.loading = "eager";
+            img.onerror = null;
+            try {
+              await img.decode();
+              if (!img.naturalWidth) throw new Error("Empty image");
+            } catch {
+              if (!img.classList.contains("avatar")) throw new Error("Content image failed to load");
+              img.src = avatarPlaceholder;
+              await img.decode();
+            }
+          };
+          let timer: ReturnType<typeof setTimeout>;
+          try {
+            await Promise.race([
+              Promise.all([document.fonts.ready, ...Array.from(document.images, waitForImage)]),
+              new Promise<never>((_, reject) => {
+                timer = setTimeout(() => reject(new Error("Image or font loading timed out; refusing incomplete screenshot")), 12000);
+              }),
+            ]);
+          } finally {
+            clearTimeout(timer!);
+          }
+          await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+        }, fallbackAvatar);
 
         // Auto-calculate content height and enforce max height limits
         const bodyHeight = await page.evaluate(() => {
           return document.body.scrollHeight;
         });
 
-        let finalHeight = bodyHeight + 20;
-        let fullPage = renderCfg.max_height === 0 || !!options.fullPage;
-
-        // Safety cap: never render a single screenshot taller than the
-        // configured max_screenshot_height (default 30000px), even in fullPage
-        // mode (huge READMEs/PRs could otherwise OOM). A hard ceiling always
-        // applies regardless of the configured value.
+        const requestedFullPage = renderCfg.max_height === 0 || !!options.fullPage;
         const configuredCap = renderCfg.max_screenshot_height ?? DEFAULT_SCREENSHOT_CAP;
-        const maxScreenshotHeight =
-          configuredCap <= 0
-            ? HARD_SCREENSHOT_CAP
-            : Math.min(configuredCap, HARD_SCREENSHOT_CAP);
-        if (fullPage && bodyHeight > maxScreenshotHeight) {
-          fullPage = false;
-          finalHeight = maxScreenshotHeight;
-        }
-
-        if (!fullPage && finalHeight > renderCfg.max_height) {
-          finalHeight = renderCfg.max_height;
-        }
+        const maxScreenshotHeight = configuredCap <= 0 ? HARD_SCREENSHOT_CAP : Math.min(configuredCap, HARD_SCREENSHOT_CAP);
+        const heightLimit = !requestedFullPage && renderCfg.max_height > 0
+          ? Math.min(renderCfg.max_height, maxScreenshotHeight)
+          : maxScreenshotHeight;
+        const finalHeight = Math.max(1, Math.min(bodyHeight + 20, heightLimit));
+        const fullPage = requestedFullPage && bodyHeight + 20 <= heightLimit;
 
         const screenshot = await page.screenshot({
           type: "jpeg",

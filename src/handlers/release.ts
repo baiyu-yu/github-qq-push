@@ -2,7 +2,7 @@ import { renderTemplate, markdownToHtml } from "../renderer";
 import { getAvatarUrl } from "../github/api";
 import { findSubscribers } from "../config";
 import { IBotClient } from "../bot/types";
-import { escapeHtml } from "../utils";
+import { escapeHtml, formatShanghaiTime } from "../utils";
 
 export async function handleRelease(
   payload: any,
@@ -19,7 +19,7 @@ export async function handleRelease(
   if (subscribers.length === 0) return;
 
   const bodyHtml = markdownToHtml(release.body || "");
-  const timestamp = new Date(release.published_at || release.created_at).toLocaleString("zh-CN");
+  const timestamp = formatShanghaiTime(release.published_at || release.created_at);
   const assetsCount = release.assets ? release.assets.length : 0;
   const assetsText = assetsCount > 0 ? `${assetsCount} 个附件` : "无附件";
 
@@ -29,8 +29,9 @@ export async function handleRelease(
     `作者: ${sender.login}\n` +
     `链接: ${release.html_url}`;
 
+  let image: string;
   try {
-    const image = await renderTemplate("release", {
+    image = await renderTemplate("release", {
       repoFullName: repo.full_name,
       releaseName: escapeHtml(release.name || release.tag_name || ""),
       avatarUrl: getAvatarUrl(sender?.login, sender?.avatar_url),
@@ -41,13 +42,15 @@ export async function handleRelease(
       assetsText,
     });
 
-    for (const target of subscribers) {
-      await bot.sendImageToTarget(target, image, fallbackText);
-    }
   } catch (e) {
     console.error("[Handler:Release] Render failed, sending text:", e);
     for (const target of subscribers) {
       await bot.sendTextToTarget(target, fallbackText);
     }
+    return;
+  }
+
+  for (const target of subscribers) {
+    await bot.sendImageToTarget(target, image, fallbackText);
   }
 }

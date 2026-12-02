@@ -8,7 +8,7 @@ import {
   listSubscriptions,
   getConfig,
 } from "../config";
-import { serviceStartTime } from "../utils";
+import { serviceStartTime, formatShanghaiTime } from "../utils";
 
 const repoUrlRegex =
   /https?:\/\/github\.com\/([\w.-]+)\/([\w.-]+)(?:\/)?(?=$|[?#\s])/i;
@@ -1186,7 +1186,7 @@ async function handleRepoCard(
 ) {
   try {
     const repo = await getRepo(owner, repoName);
-    const timestamp = new Date(repo.updated_at).toLocaleString("zh-CN");
+    const timestamp = formatShanghaiTime(repo.updated_at);
 
     const image = await renderTemplate("star", {
       repoFullName: repo.full_name,
@@ -1250,7 +1250,7 @@ async function handleReadmeCommand(
         releaseName: "README.md",
         avatarUrl: getAvatarUrl(owner),
         authorName: owner,
-        timestamp: new Date().toLocaleString("zh-CN"),
+        timestamp: formatShanghaiTime(),
         tagName: "DOCUMENT",
         bodyHtml,
         assetsText: "Powered by GitHub QQ Push",
@@ -1322,7 +1322,7 @@ async function handlePrCommand(
     `;
 
     const bodyHtml = markdownToHtml(pr.body || "", 50000) + prStats;
-    const timestamp = new Date(pr.created_at).toLocaleString("zh-CN");
+    const timestamp = formatShanghaiTime(pr.created_at);
 
     const image = await renderTemplate(
       "issue",
@@ -1409,7 +1409,7 @@ async function handlePrSummaryCard(
       </div>
     `;
 
-    const timestamp = new Date(pr.created_at).toLocaleString("zh-CN");
+    const timestamp = formatShanghaiTime(pr.created_at);
 
     const image = await renderTemplate("issue", {
       badgeClass,
@@ -1494,7 +1494,7 @@ async function handleIssueCommand(
     }
 
     const bodyHtml = markdownToHtml(issue.body || "", 50000);
-    const timestamp = new Date(issue.created_at).toLocaleString("zh-CN");
+    const timestamp = formatShanghaiTime(issue.created_at);
 
     const image = await renderTemplate(
       "issue",
@@ -1575,7 +1575,7 @@ async function handleIssueSummaryCard(
       </div>
     `;
 
-    const timestamp = new Date(issue.created_at).toLocaleString("zh-CN");
+    const timestamp = formatShanghaiTime(issue.created_at);
 
     const image = await renderTemplate("issue", {
       badgeClass,
@@ -1704,7 +1704,7 @@ async function handlePrDiffCommand(
     `;
 
     const bodyHtml = prStats + (filesHtml || '<div style="color: #8b949e; padding: 10px;">无代码文件改动</div>');
-    const timestamp = new Date(pr.created_at).toLocaleString("zh-CN");
+    const timestamp = formatShanghaiTime(pr.created_at);
 
     const image = await renderTemplate(
       "issue",
@@ -1831,7 +1831,7 @@ async function handleCommitDiffCommand(
 
     const bodyHtml = commitStats + commitBodyHtml + (filesHtml || '<div style="color: #8b949e; padding: 10px;">无文件变更</div>');
     const timestamp = commit.commit?.author?.date
-      ? new Date(commit.commit.author.date).toLocaleString("zh-CN")
+      ? formatShanghaiTime(commit.commit.author.date)
       : "";
 
     const image = await renderTemplate(

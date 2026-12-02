@@ -2,7 +2,7 @@ import { renderTemplate, markdownToHtml } from "../renderer";
 import { getAvatarUrl } from "../github/api";
 import { findSubscribers } from "../config";
 import { IBotClient } from "../bot/types";
-import { escapeHtml } from "../utils";
+import { escapeHtml, formatShanghaiTime } from "../utils";
 
 export async function handleIssues(
   payload: any,
@@ -76,9 +76,7 @@ export async function handleIssues(
   }
 
   const bodyHtml = markdownToHtml(issue.body || "");
-  const timestamp = new Date(
-    issue.updated_at || issue.created_at
-  ).toLocaleString("zh-CN");
+  const timestamp = formatShanghaiTime(issue.updated_at || issue.created_at);
 
   const editText =
     editNotes.length > 0 ? `\n修改: ${editNotes.join("；")}` : "";
@@ -87,8 +85,9 @@ export async function handleIssues(
     `作者: ${sender.login} ${actionTextMap[action] || action}\n` +
     `链接: ${issue.html_url}` + editText;
 
+  let image: string;
   try {
-    const image = await renderTemplate("issue", {
+    image = await renderTemplate("issue", {
       badgeClass,
       eventIcon: "",
       eventLabel,
@@ -106,13 +105,15 @@ export async function handleIssues(
       reactions: issue.reactions?.total_count || 0,
     });
 
-    for (const target of subscribers) {
-      await bot.sendImageToTarget(target, image, fallbackText);
-    }
   } catch (e) {
     console.error("[Handler:Issues] Render failed, sending text:", e);
     for (const target of subscribers) {
       await bot.sendTextToTarget(target, fallbackText);
     }
+    return;
+  }
+
+  for (const target of subscribers) {
+    await bot.sendImageToTarget(target, image, fallbackText);
   }
 }

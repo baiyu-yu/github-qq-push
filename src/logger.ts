@@ -1,3 +1,5 @@
+import { formatShanghaiTime } from "./utils";
+
 export type LogLevel = "DEBUG" | "INFO" | "WARN" | "ERROR";
 
 export interface LogEntry {
@@ -9,19 +11,10 @@ export interface LogEntry {
 const MAX_LOGS = 1000;
 const logs: LogEntry[] = [];
 
-function pad(n: number) {
-  return n < 10 ? "0" + n : n;
-}
-
-function getTimestamp() {
-  const d = new Date();
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
-}
-
 export function addLog(level: LogLevel, ...args: any[]) {
   const message = args.map((a) => (typeof a === "object" ? JSON.stringify(a) : String(a))).join(" ");
   const entry: LogEntry = {
-    timestamp: getTimestamp(),
+    timestamp: formatShanghaiTime(),
     level,
     message,
   };

@@ -2,7 +2,7 @@ import { renderTemplate, markdownToHtml } from "../renderer";
 import { getAvatarUrl } from "../github/api";
 import { findSubscribers } from "../config";
 import { IBotClient } from "../bot/types";
-import { escapeHtml } from "../utils";
+import { escapeHtml, formatShanghaiTime } from "../utils";
 
 /**
  * Unified handler for comment-related events:
@@ -53,9 +53,7 @@ export async function handleComment(
       number = issue.number;
       commentBody = comment.body || "";
       actionText = action === "created" ? "评论了" : "编辑了评论";
-      timestamp = new Date(
-        comment.updated_at || comment.created_at
-      ).toLocaleString("zh-CN");
+      timestamp = formatShanghaiTime(comment.updated_at || comment.created_at);
       url = comment.html_url || issue.html_url || "";
       if (action === "edited" && payload.changes?.body) {
         editNotes.push("评论已修改");
@@ -78,9 +76,7 @@ export async function handleComment(
       commentBody = comment.body || "";
       actionText =
         action === "created" ? "评论了 Commit" : "编辑了 Commit 评论";
-      timestamp = new Date(
-        comment.updated_at || comment.created_at
-      ).toLocaleString("zh-CN");
+      timestamp = formatShanghaiTime(comment.updated_at || comment.created_at);
       url = comment.html_url || "";
       if (action === "edited" && payload.changes?.body) {
         editNotes.push("评论已修改");
@@ -126,7 +122,7 @@ export async function handleComment(
         commented: "审查了 Pull Request",
       };
       actionText = actionMap[review.state] || "审查了 Pull Request";
-      timestamp = new Date(review.submitted_at || review.created_at).toLocaleString("zh-CN");
+      timestamp = formatShanghaiTime(review.submitted_at || review.created_at);
       url = review.html_url || pr.html_url || "";
       break;
     }
@@ -149,9 +145,7 @@ export async function handleComment(
       commentBody = filePath + (comment.body || "");
       actionText =
         action === "created" ? "在代码审查中评论了" : "编辑了审查评论";
-      timestamp = new Date(
-        comment.updated_at || comment.created_at
-      ).toLocaleString("zh-CN");
+      timestamp = formatShanghaiTime(comment.updated_at || comment.created_at);
       url = comment.html_url || pr.html_url || "";
       if (action === "edited" && payload.changes?.body) {
         editNotes.push("评论已修改");
@@ -180,8 +174,9 @@ export async function handleComment(
     `${sender.login} ${actionText}\n` +
     (url ? `链接: ${url}` : "") + editText;
 
+  let image: string;
   try {
-    const image = await renderTemplate("comment", {
+    image = await renderTemplate("comment", {
       badgeClass,
       eventLabel,
       repoFullName: repo.full_name,
@@ -195,13 +190,15 @@ export async function handleComment(
       bodyHtml: bodyHtml || '<span style="color: #8b949e;">没有内容</span>',
     });
 
-    for (const target of subscribers) {
-      await bot.sendImageToTarget(target, image, fallbackText);
-    }
   } catch (e) {
     console.error(`[Handler:Comment] Render failed for ${eventType}, sending text:`, e);
     for (const target of subscribers) {
       await bot.sendTextToTarget(target, fallbackText);
     }
+    return;
+  }
+
+  for (const target of subscribers) {
+    await bot.sendImageToTarget(target, image, fallbackText);
   }
 }

@@ -12,6 +12,7 @@ export class GitHubEventPoller {
   private timer: ReturnType<typeof setInterval> | null = null;
   private isPolling = false;
   private hasInitialized = false;
+  private generation = 0;
 
   constructor(bot: IBotClient) {
     this.bot = bot;
@@ -25,24 +26,35 @@ export class GitHubEventPoller {
    * Start the polling loop.
    */
   async start(): Promise<void> {
+    const generation = ++this.generation;
     const config = getConfig();
     const interval = (config.github.polling_interval || 60) * 1000;
 
     if (this.timer) {
       clearInterval(this.timer);
+      this.timer = null;
     }
 
     console.log(`[Poller] Starting event polling (every ${interval / 1000}s)`);
 
-    await this.initializeBaseline();
+    await this.initializeBaseline(generation);
+    if (generation !== this.generation) return;
 
-    this.timer = setInterval(() => this.pollAll(), interval);
+    await this.pollAll();
+    if (generation !== this.generation) return;
+
+    this.timer = setInterval(() => {
+      this.pollAll().catch((e: any) => {
+        console.error("[Poller] Polling failed:", e.message);
+      });
+    }, interval);
   }
 
   /**
    * Stop the polling loop.
    */
   stop(): void {
+    this.generation++;
     if (this.timer) {
       clearInterval(this.timer);
       this.timer = null;
@@ -66,7 +78,7 @@ export class GitHubEventPoller {
   /**
    * Initialize repos without pushing historical events.
    */
-  private async initializeBaseline(): Promise<void> {
+  private async initializeBaseline(generation: number): Promise<void> {
     if (this.hasInitialized) {
       return;
     }
@@ -86,8 +98,9 @@ export class GitHubEventPoller {
     console.log(`[Poller] Initializing baseline for ${repos.length} repository(ies)...`);
 
     for (const repoFullName of repos) {
+      if (generation !== this.generation) return;
       try {
-        await this.initializeRepo(repoFullName);
+        await this.initializeRepo(repoFullName, generation);
       } catch (e: any) {
         if (e.status === 404) {
           console.warn(`[Poller] Repo not found during initialization: ${repoFullName}`);
@@ -100,7 +113,9 @@ export class GitHubEventPoller {
       }
     }
 
-    this.hasInitialized = true;
+    if (generation === this.generation) {
+      this.hasInitialized = true;
+    }
   }
 
   /**
@@ -110,37 +125,35 @@ export class GitHubEventPoller {
     if (this.isPolling) return;
     this.isPolling = true;
 
-    const config = getConfig();
-    if (!config.github.polling_enabled) {
-      this.isPolling = false;
-      return;
-    }
+    try {
+      const config = getConfig();
+      if (!config.github.polling_enabled) return;
 
-    const repos = this.collectRepos();
-    if (repos.length === 0) {
-      console.log("[Poller] No repositories configured for polling.");
-      this.isPolling = false;
-      return;
-    }
+      const repos = this.collectRepos();
+      if (repos.length === 0) {
+        console.log("[Poller] No repositories configured for polling.");
+        return;
+      }
 
-    console.log(`[Poller] Checking ${repos.length} repository(ies)...`);
+      console.log(`[Poller] Checking ${repos.length} repository(ies)...`);
 
-    for (const repoFullName of repos) {
-      try {
-        await this.pollRepo(repoFullName);
-      } catch (e: any) {
-        if (e.status === 404) {
-          console.warn(`[Poller] Repo not found: ${repoFullName}`);
-        } else if (e.status === 403) {
-          console.warn(`[Poller] Rate limited or forbidden for ${repoFullName}`);
-          break; // Stop polling other repos if rate limited
-        } else {
-          console.error(`[Poller] Error polling ${repoFullName}:`, e.message);
+      for (const repoFullName of repos) {
+        try {
+          await this.pollRepo(repoFullName);
+        } catch (e: any) {
+          if (e.status === 404) {
+            console.warn(`[Poller] Repo not found: ${repoFullName}`);
+          } else if (e.status === 403) {
+            console.warn(`[Poller] Rate limited or forbidden for ${repoFullName}`);
+            break; // Stop polling other repos if rate limited
+          } else {
+            console.error(`[Poller] Error polling ${repoFullName}:`, e.message);
+          }
         }
       }
+    } finally {
+      this.isPolling = false;
     }
-
-    this.isPolling = false;
   }
 
   /**
@@ -150,14 +163,13 @@ export class GitHubEventPoller {
     const [owner, repo] = repoFullName.split("/");
     if (!owner || !repo) return;
 
-    const events = await this.fetchRepoEvents(owner, repo);
+    const lastId = getLastEventId(repoFullName);
+    const events = await this.fetchRepoEvents(owner, repo, lastId);
 
     if (!events || events.length === 0) {
       console.log(`[Poller] ${repoFullName}: No events found.`);
       return;
     }
-
-    const lastId = getLastEventId(repoFullName);
 
     if (!lastId) {
       // First time polling this repo - set baseline without processing events
@@ -198,32 +210,26 @@ export class GitHubEventPoller {
     // atomically writing state.json after every single event (a 300-event
     // catch-up would otherwise hammer the disk 300 times).
     let lastProcessedId: string | null = null;
-    let failedAtId: string | null = null;
 
     for (const event of newEvents) {
-      const eventType = this.mapEventType(event.type || "");
-      if (!eventType) {
-        console.log(`[Poller] Skipping unhandled event type: ${event.type}`);
-        continue;
-      }
-
-      console.log(`[Poller] Forwarding event ${eventType} (#${event.id}) for ${repoFullName}`);
-      const payload = await normalizeEventPayload(event, repoFullName);
-      if (payload) {
-        try {
-          await routeEvent(eventType, payload, this.bot);
-          // Advance the baseline only up to the first failed event: later
-          // successes are still delivered now, and the next round retries
-          // from the failure (dedup prevents duplicates in the meantime).
-          if (!failedAtId) {
-            lastProcessedId = String(event.id);
-          }
-        } catch (e: any) {
-          console.error(`[Poller] Failed to route event ${eventType}:`, e.message);
-          if (!failedAtId) {
-            failedAtId = String(event.id);
+      try {
+        const eventType = this.mapEventType(event.type || "");
+        if (!eventType) {
+          console.log(`[Poller] Skipping unhandled event type: ${event.type}`);
+        } else {
+          console.log(`[Poller] Forwarding event ${eventType} (#${event.id}) for ${repoFullName}`);
+          const payload = await normalizeEventPayload(event, repoFullName);
+          if (payload) {
+            await routeEvent(eventType, payload, this.bot);
           }
         }
+        // Unhandled events and empty normalized payloads are consumed too.
+        lastProcessedId = String(event.id);
+      } catch (e: any) {
+        console.error(`[Poller] Failed to process event ${event.type} (#${event.id}):`, e.message);
+        // Do not deliver or advance beyond a failed event. The next round
+        // retries it without relying on a dedup TTL for later successes.
+        break;
       }
     }
 
@@ -236,7 +242,7 @@ export class GitHubEventPoller {
    * Fetch repo events with pagination (up to 3 pages x 100 events) so a
    * moderate outage does not silently drop missed events.
    */
-  private async fetchRepoEvents(owner: string, repo: string): Promise<any[]> {
+  private async fetchRepoEvents(owner: string, repo: string, lastId?: string | null): Promise<any[]> {
     const octokit = getOctokit();
     const all: any[] = [];
     const seen = new Set<string>();
@@ -255,7 +261,7 @@ export class GitHubEventPoller {
           all.push(ev);
         }
       }
-      if (data.length < 100) break;
+      if (!lastId || seen.has(lastId) || data.length < 100) break;
     }
     return all;
   }
@@ -269,7 +275,7 @@ export class GitHubEventPoller {
     return Array.from(repos);
   }
 
-  private async initializeRepo(repoFullName: string): Promise<void> {
+  private async initializeRepo(repoFullName: string, generation: number): Promise<void> {
     if (getLastEventId(repoFullName)) {
       return;
     }
@@ -290,6 +296,7 @@ export class GitHubEventPoller {
       return;
     }
 
+    if (generation !== this.generation) return;
     setLastEventId(repoFullName, String(events[0].id));
     console.log(`[Poller] ${repoFullName}: baseline initialized at event #${events[0].id}`);
   }
@@ -313,6 +320,51 @@ export class GitHubEventPoller {
     return map[apiType] || null;
   }
 
+}
+
+/** Fetch the commits stripped from recent Events API PushEvent payloads. */
+async function fetchPushCommits(owner: string, repo: string, before: string | undefined, head: string): Promise<any[]> {
+  const octokit = getOctokit();
+  const commits: any[] = [];
+  if (before && !/^0+$/.test(before)) {
+    for (let page = 1; page <= 3; page++) {
+      const { data } = await octokit.repos.compareCommitsWithBasehead({
+        owner,
+        repo,
+        basehead: `${before}...${head}`,
+        per_page: 100,
+        page,
+      });
+      commits.push(...data.commits.slice(0, 100));
+      if (data.commits.length < 100 || commits.length >= data.total_commits) break;
+      if (page === 3) {
+        console.warn(`[Poller] ${owner}/${repo}: push commit recovery capped at 300 commits.`);
+      }
+    }
+  } else {
+    // A newly created branch has an all-zero base, which cannot be compared.
+    const { data } = await octokit.repos.getCommit({ owner, repo, ref: head });
+    commits.push(data);
+  }
+  return commits.map((commit: any) => ({
+    ...commit,
+    id: commit.sha,
+    message: commit.commit.message,
+    url: commit.html_url || commit.url,
+    author: {
+      ...commit.commit.author,
+      username: commit.author?.login,
+    },
+  }));
+}
+
+function mergePullRequest(fullPr: any, eventPr: any): any {
+  // Missing/empty event fields must not erase recovered details, but valid
+  // event-time values (including false and zero) take precedence.
+  const validFields = Object.fromEntries(
+    Object.entries(eventPr).filter(([, value]) => value != null && value !== "")
+  );
+  return { ...fullPr, ...validFields };
 }
 
 /**
@@ -353,14 +405,24 @@ export async function normalizeEventPayload(
     if (payload.ref && !payload.ref.startsWith("refs/")) {
       payload.ref = `refs/heads/${payload.ref}`;
     }
-    // The Events API returns commit objects with `sha` but no `id`, while the
-    // webhook payload uses `id`. Handlers rely on `c.id` for short SHAs, so
-    // map `sha` -> `id` here (otherwise polling push events always crash).
+    const head = payload.head || payload.after;
+    if (head) {
+      // Match the webhook push fingerprint, which uses `after` rather than `head`.
+      payload.after = head;
+    }
+    // Since October 2025 the Events API omits commit summaries. Recover only
+    // missing lists: an explicit empty array or a branch deletion is intentional.
+    if (payload.commits == null && head && !/^0+$/.test(head) && !payload.deleted) {
+      payload.commits = await fetchPushCommits(owner, repo, payload.before, head);
+    }
+    // Events API commits use sha; webhook handlers expect id.
     payload.commits = (payload.commits || []).map((c: any) => ({
       ...c,
       id: c.id || c.sha,
     }));
-    payload.compare = `https://github.com/${repoFullName}/compare/${payload.before?.substring(0, 12)}...${payload.head?.substring(0, 12)}`;
+    if (payload.before && head) {
+      payload.compare = `https://github.com/${repoFullName}/compare/${payload.before.substring(0, 12)}...${head.substring(0, 12)}`;
+    }
   }
 
   // IssuesEvent normalization
@@ -379,9 +441,10 @@ export async function normalizeEventPayload(
         console.log(`[Poller] Fetching full PR details for ${repoFullName}#${prNumber} (title missing from Events API)`);
         const fullPr = await getPullRequest(owner, repo, prNumber);
         // Merge full PR data into the payload, preserving any fields already present
-        payload.pull_request = { ...fullPr, ...payload.pull_request };
+        payload.pull_request = mergePullRequest(fullPr, payload.pull_request);
       } catch (e: any) {
         console.warn(`[Poller] Failed to fetch PR details for ${repoFullName}#${prNumber}:`, e.message);
+        throw e;
       }
     }
   }
@@ -422,9 +485,10 @@ export async function normalizeEventPayload(
       try {
         console.log(`[Poller] Fetching full PR details for ${repoFullName}#${prNumber} (review event, title missing)`);
         const fullPr = await getPullRequest(owner, repo, prNumber);
-        payload.pull_request = { ...fullPr, ...payload.pull_request };
+        payload.pull_request = mergePullRequest(fullPr, payload.pull_request);
       } catch (e: any) {
         console.warn(`[Poller] Failed to fetch PR details for ${repoFullName}#${prNumber}:`, e.message);
+        throw e;
       }
     }
   }
@@ -439,9 +503,10 @@ export async function normalizeEventPayload(
       try {
         console.log(`[Poller] Fetching full PR details for ${repoFullName}#${prNumber} (review comment event, title missing)`);
         const fullPr = await getPullRequest(owner, repo, prNumber);
-        payload.pull_request = { ...fullPr, ...payload.pull_request };
+        payload.pull_request = mergePullRequest(fullPr, payload.pull_request);
       } catch (e: any) {
         console.warn(`[Poller] Failed to fetch PR details for ${repoFullName}#${prNumber}:`, e.message);
+        throw e;
       }
     }
   }

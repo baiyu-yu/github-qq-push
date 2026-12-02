@@ -2,7 +2,7 @@ import { renderTemplate } from "../renderer";
 import { getAvatarUrl } from "../github/api";
 import { findSubscribers } from "../config";
 import { IBotClient } from "../bot/types";
-import { escapeHtml } from "../utils";
+import { escapeHtml, formatShanghaiTime } from "../utils";
 
 export async function handleFork(
   payload: any,
@@ -15,17 +15,16 @@ export async function handleFork(
   const subscribers = findSubscribers(repo.full_name, "fork");
   if (subscribers.length === 0) return;
 
-  const timestamp = payload.created_at
-    ? new Date(payload.created_at).toLocaleString("zh-CN")
-    : new Date().toLocaleString("zh-CN");
+  const timestamp = formatShanghaiTime(payload.created_at || undefined);
 
   const fallbackText =
     `[Fork] ${sender.login} forked ${repo.full_name}\n` +
     `→ ${forkee.full_name}\n` +
     `Fork: ${repo.forks_count}`;
 
+  let image: string;
   try {
-    const image = await renderTemplate("fork", {
+    image = await renderTemplate("fork", {
       repoFullName: repo.full_name,
       forkFullName: escapeHtml(forkee.full_name),
       avatarUrl: getAvatarUrl(sender?.login, sender?.avatar_url),
@@ -35,13 +34,15 @@ export async function handleFork(
       starsCount: repo.stargazers_count || 0,
     });
 
-    for (const target of subscribers) {
-      await bot.sendImageToTarget(target, image, fallbackText);
-    }
   } catch (e) {
     console.error("[Handler:Fork] Render failed, sending text:", e);
     for (const target of subscribers) {
       await bot.sendTextToTarget(target, fallbackText);
     }
+    return;
+  }
+
+  for (const target of subscribers) {
+    await bot.sendImageToTarget(target, image, fallbackText);
   }
 }

@@ -358,7 +358,9 @@ export class OneBotClient implements IBotClient {
       // Fallback to text
       if (fallbackText) {
         await this.sendGroupText(groupId, fallbackText);
+        return;
       }
+      throw e;
     }
   }
 
@@ -380,6 +382,7 @@ export class OneBotClient implements IBotClient {
       console.log(`[OneBot] Sent text to group ${groupId}: ${preview}`);
     } catch (e) {
       console.error(`[OneBot] Failed to send text to group ${groupId}:`, e);
+      throw e;
     }
   }
 
@@ -408,7 +411,9 @@ export class OneBotClient implements IBotClient {
       console.error(`[OneBot] Failed to send image to user ${userId}:`, e);
       if (fallbackText) {
         await this.sendPrivateText(userId, fallbackText);
+        return;
       }
+      throw e;
     }
   }
 
@@ -430,6 +435,7 @@ export class OneBotClient implements IBotClient {
       console.log(`[OneBot] Sent text to user ${userId}: ${preview}`);
     } catch (e) {
       console.error(`[OneBot] Failed to send text to user ${userId}:`, e);
+      throw e;
     }
   }
 

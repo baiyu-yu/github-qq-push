@@ -1,6 +1,7 @@
 import { BotInstanceConfig, BotProtocol } from "../config";
 import { IBotClient, BotInfo, BotConnectionState, SendMessageOptions } from "./types";
 import { createBotInstance } from "./factory";
+import { withEventTargetDelivery } from "../github/dedup";
 
 export class BotManager implements IBotClient {
   public readonly id = "bot-manager";
@@ -236,37 +237,54 @@ export class BotManager implements IBotClient {
 
   // --- Dispatching to Targets ---
 
+  private eligibleBots(botId?: string): IBotClient[] {
+    if (botId) {
+      const bot = this.bots.get(botId);
+      const cfg = this.botConfigs.get(botId);
+      if (!bot || !cfg) throw new Error(`[BotManager] Bot "${botId}" not found`);
+      if (cfg.enabled === false) throw new Error(`[BotManager] Bot "${botId}" is disabled`);
+      if (bot.getConnectionState().stopped) throw new Error(`[BotManager] Bot "${botId}" is stopped`);
+      return [bot];
+    }
+
+    // A QQBot webhook can send proactive REST messages without a live WS.
+    // Let clients report transport failures rather than filtering by connected.
+    const bots = Array.from(this.bots.entries())
+      .filter(([id, bot]) => this.botConfigs.has(id) &&
+        this.botConfigs.get(id)?.enabled !== false && !bot.getConnectionState().stopped)
+      .map(([, bot]) => bot);
+    if (bots.length === 0) throw new Error("[BotManager] No eligible bots to send messages");
+    return bots;
+  }
+
+  private async dispatchToTarget(
+    target: { type: string; id: string; botId?: string },
+    send: (bot: IBotClient) => Promise<void>
+  ): Promise<void> {
+    const bots = this.eligibleBots(target.botId);
+    const results = await Promise.allSettled(bots.map((bot) =>
+      withEventTargetDelivery(bot.id, target, () => send(bot))));
+    const errors: unknown[] = [];
+    results.forEach((result, index) => {
+      if (result.status === "rejected") {
+        console.warn(`[BotManager] Send to ${target.type}:${target.id} failed on bot ${bots[index].id}:`, result.reason);
+        errors.push(result.reason);
+      }
+    });
+    // Partial success must still reject, so the event can retry failed bots.
+    if (errors.length > 0) {
+      throw new AggregateError(errors, `[BotManager] Failed to send to ${target.type}:${target.id} on ${errors.length} bot(s)`);
+    }
+  }
+
   public async sendImageToTarget(
     target: { type: string; id: string; botId?: string },
     imageBase64: string,
     fallbackText?: string,
     options?: SendMessageOptions
   ): Promise<void> {
-    if (target.botId) {
-      const targetBot = this.bots.get(target.botId);
-      if (targetBot) {
-        await targetBot.sendImageToTarget(target, imageBase64, fallbackText, options);
-      } else {
-        console.warn(
-          `[BotManager] Bot "${target.botId}" not found or inactive for target ${target.type}:${target.id}. Skipping.`
-        );
-      }
-      return;
-    }
-
-    // No botId specified: broadcast to all connected bots
-    let sent = false;
-    for (const bot of this.bots.values()) {
-      try {
-        await bot.sendImageToTarget(target, imageBase64, fallbackText, options);
-        sent = true;
-      } catch (e: any) {
-        console.warn(`[BotManager] Broadcast sendImageToTarget error on bot ${bot.id}:`, e.message);
-      }
-    }
-    if (!sent && this.bots.size > 0) {
-      console.warn(`[BotManager] Failed to send image to target ${target.type}:${target.id} on any bot`);
-    }
+    await this.dispatchToTarget(target, (bot) =>
+      bot.sendImageToTarget(target, imageBase64, fallbackText, options));
   }
 
   public async sendTextToTarget(
@@ -274,26 +292,7 @@ export class BotManager implements IBotClient {
     text: string,
     options?: SendMessageOptions
   ): Promise<void> {
-    if (target.botId) {
-      const targetBot = this.bots.get(target.botId);
-      if (targetBot) {
-        await targetBot.sendTextToTarget(target, text, options);
-      } else {
-        console.warn(
-          `[BotManager] Bot "${target.botId}" not found or inactive for target ${target.type}:${target.id}. Skipping.`
-        );
-      }
-      return;
-    }
-
-    // No botId specified: send to all connected bots
-    for (const bot of this.bots.values()) {
-      try {
-        await bot.sendTextToTarget(target, text, options);
-      } catch (e: any) {
-        console.warn(`[BotManager] Broadcast sendTextToTarget error on bot ${bot.id}:`, e.message);
-      }
-    }
+    await this.dispatchToTarget(target, (bot) => bot.sendTextToTarget(target, text, options));
   }
 
   public async sendGroupImage(
@@ -302,9 +301,7 @@ export class BotManager implements IBotClient {
     fallbackText?: string,
     options?: SendMessageOptions
   ): Promise<void> {
-    for (const bot of this.bots.values()) {
-      await bot.sendGroupImage(groupId, imageBase64, fallbackText, options);
-    }
+    await this.sendImageToTarget({ type: "group", id: groupId }, imageBase64, fallbackText, options);
   }
 
   public async sendGroupText(
@@ -312,9 +309,7 @@ export class BotManager implements IBotClient {
     text: string,
     options?: SendMessageOptions
   ): Promise<void> {
-    for (const bot of this.bots.values()) {
-      await bot.sendGroupText(groupId, text, options);
-    }
+    await this.sendTextToTarget({ type: "group", id: groupId }, text, options);
   }
 
   public async sendPrivateImage(
@@ -323,9 +318,7 @@ export class BotManager implements IBotClient {
     fallbackText?: string,
     options?: SendMessageOptions
   ): Promise<void> {
-    for (const bot of this.bots.values()) {
-      await bot.sendPrivateImage(userId, imageBase64, fallbackText, options);
-    }
+    await this.sendImageToTarget({ type: "private", id: userId }, imageBase64, fallbackText, options);
   }
 
   public async sendPrivateText(
@@ -333,9 +326,7 @@ export class BotManager implements IBotClient {
     text: string,
     options?: SendMessageOptions
   ): Promise<void> {
-    for (const bot of this.bots.values()) {
-      await bot.sendPrivateText(userId, text, options);
-    }
+    await this.sendTextToTarget({ type: "private", id: userId }, text, options);
   }
 
   public getMessageMetadata(messageId: string): string | undefined {

@@ -421,6 +421,7 @@ export class MilkyClient implements IBotClient {
     }
 
     const resp = await fetch(url, {
+      signal: AbortSignal.timeout(30000),
       method: "POST",
       headers,
       body: JSON.stringify(payload),
@@ -502,7 +503,9 @@ export class MilkyClient implements IBotClient {
       console.error(`[Milky] Failed to send image to group ${groupId}:`, e.message);
       if (fallbackText) {
         await this.sendGroupText(groupId, fallbackText);
+        return;
       }
+      throw e;
     }
   }
 
@@ -536,6 +539,7 @@ export class MilkyClient implements IBotClient {
       }
     } catch (e: any) {
       console.error(`[Milky] Failed to send text to group ${groupId}:`, e.message);
+      throw e;
     }
   }
 
@@ -575,7 +579,9 @@ export class MilkyClient implements IBotClient {
       console.error(`[Milky] Failed to send image to user ${userId}:`, e.message);
       if (fallbackText) {
         await this.sendPrivateText(userId, fallbackText);
+        return;
       }
+      throw e;
     }
   }
 
@@ -609,6 +615,7 @@ export class MilkyClient implements IBotClient {
       }
     } catch (e: any) {
       console.error(`[Milky] Failed to send text to user ${userId}:`, e.message);
+      throw e;
     }
   }
 

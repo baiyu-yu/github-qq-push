@@ -25,6 +25,15 @@ test("fillTemplate clears unprovided placeholders such as editInfo or {{{editinf
   assert.ok(rendered.includes("Test Body"), "Should contain bodyHtml");
 });
 
+test("fillTemplate never reinterprets injected content as another template placeholder", () => {
+  const rendered = fillTemplate("{{title}} {{bodyHtml}} {{editInfo}}", {
+    title: "Keep {{editInfo}} literally",
+    bodyHtml: "<code>{{title}} $& $$</code>",
+    editInfo: "Edited",
+  });
+  assert.equal(rendered, "Keep {{editInfo}} literally <code>{{title}} $& $$</code> Edited");
+});
+
 test("fillTemplate injects editInfo when provided with various casings", () => {
   const tpl = `<div class="card">{{editInfo}}</div>`;
 

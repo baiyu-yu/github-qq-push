@@ -75,8 +75,9 @@ export async function handlePush(
       .join("\n") +
     (compareUrl ? `\n对比: ${compareUrl}` : "");
 
+  let image: string;
   try {
-    const image = await renderTemplate("push", {
+    image = await renderTemplate("push", {
       repoFullName: repo.full_name,
       avatarUrl: getAvatarUrl(sender?.login, sender?.avatar_url),
       pusherName: sender.login,
@@ -87,13 +88,15 @@ export async function handlePush(
       compareText,
     });
 
-    for (const target of subscribers) {
-      await bot.sendImageToTarget(target, image, fallbackText);
-    }
   } catch (e) {
     console.error("[Handler:Push] Render failed, sending text:", e);
     for (const target of subscribers) {
       await bot.sendTextToTarget(target, fallbackText);
     }
+    return;
+  }
+
+  for (const target of subscribers) {
+    await bot.sendImageToTarget(target, image, fallbackText);
   }
 }
