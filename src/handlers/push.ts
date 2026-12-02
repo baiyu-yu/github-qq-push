@@ -2,6 +2,7 @@ import { renderTemplate } from "../renderer";
 import { getAvatarUrl } from "../github/api";
 import { findSubscribers } from "../config";
 import { IBotClient } from "../bot/types";
+import { deliverToTargets } from "./delivery";
 import { escapeHtml } from "../utils";
 
 export async function handlePush(
@@ -90,13 +91,9 @@ export async function handlePush(
 
   } catch (e) {
     console.error("[Handler:Push] Render failed, sending text:", e);
-    for (const target of subscribers) {
-      await bot.sendTextToTarget(target, fallbackText);
-    }
+    await deliverToTargets(bot, subscribers, (b, target) => b.sendTextToTarget(target, fallbackText), "Push");
     return;
   }
 
-  for (const target of subscribers) {
-    await bot.sendImageToTarget(target, image, fallbackText);
-  }
+  await deliverToTargets(bot, subscribers, (b, target) => b.sendImageToTarget(target, image, fallbackText), "Push");
 }

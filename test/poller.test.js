@@ -422,3 +422,52 @@ test("stop during the immediate first poll also prevents timer recreation", asyn
   assert.equal(timers.length, 0);
   assert.equal(poller.timer, null);
 });
+
+test("a permanently failing event is skipped after the attempt cap so later events flow", async () => {
+  const { MAX_EVENT_ATTEMPTS } = require("../dist/github/poller");
+  const poller = new GitHubEventPoller({});
+  pages[1] = [event("later"), event("broken"), event("baseline")];
+  route = async (type, payload) => {
+    routed.push({ type, payload });
+    if (payload.marker === "broken") throw new Error("this target will never recover");
+  };
+
+  for (let round = 1; round <= MAX_EVENT_ATTEMPTS; round++) {
+    await poller.pollRepo("owner/repo");
+    if (round < MAX_EVENT_ATTEMPTS) {
+      // Still retrying: the failed event blocks the cursor but not for long.
+      assert.equal(cursors.get("owner/repo"), "baseline");
+    }
+  }
+
+  // Retried exactly MAX_EVENT_ATTEMPTS times, then dropped so later events run.
+  assert.equal(markers().filter((marker) => marker === "broken").length, MAX_EVENT_ATTEMPTS);
+  assert.deepEqual(markers().filter((marker) => marker === "later"), ["later"]);
+  assert.equal(cursors.get("owner/repo"), "later");
+  assert.equal(poller.eventFailures.size, 0);
+  assert.ok(
+    console.error.mock.calls.some((call) => /Giving up on event/.test(String(call.arguments[0]))),
+    "expected a visible give-up log"
+  );
+});
+
+test("a successful delivery clears the event failure counter", async () => {
+  const poller = new GitHubEventPoller({});
+  pages[1] = [event("flaky"), event("baseline")];
+  let attempts = 0;
+  route = async (type, payload) => {
+    routed.push({ type, payload });
+    if (++attempts <= 2) throw new Error("temporary outage");
+  };
+
+  await poller.pollRepo("owner/repo");
+  await poller.pollRepo("owner/repo");
+  assert.equal(poller.eventFailures.size, 1);
+  assert.equal(cursors.get("owner/repo"), "baseline");
+
+  await poller.pollRepo("owner/repo");
+  assert.equal(cursors.get("owner/repo"), "flaky");
+  assert.equal(poller.eventFailures.size, 0);
+  assert.equal(routed.length, 3);
+});
+

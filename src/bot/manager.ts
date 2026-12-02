@@ -2,6 +2,18 @@ import { BotInstanceConfig, BotProtocol } from "../config";
 import { IBotClient, BotInfo, BotConnectionState, SendMessageOptions } from "./types";
 import { createBotInstance } from "./factory";
 import { withEventTargetDelivery } from "../github/dedup";
+import { RetryOptions, withRetry } from "../retry";
+
+/**
+ * Bounded per-bot delivery retry. A single bot/group failure is retried a few
+ * times in-process (no disk queue), then reported and skipped so other bots
+ * and later pushes keep flowing.
+ */
+export const DELIVERY_RETRY: Required<Omit<RetryOptions, "label">> = {
+  attempts: 3,
+  baseDelayMs: 500,
+  maxDelayMs: 4000,
+};
 
 export class BotManager implements IBotClient {
   public readonly id = "bot-manager";
@@ -262,8 +274,15 @@ export class BotManager implements IBotClient {
     send: (bot: IBotClient) => Promise<void>
   ): Promise<void> {
     const bots = this.eligibleBots(target.botId);
+    // Each bot is retried independently: one dead target never spends another
+    // bot's retry budget or blocks delivery to it.
     const results = await Promise.allSettled(bots.map((bot) =>
-      withEventTargetDelivery(bot.id, target, () => send(bot))));
+      withEventTargetDelivery(bot.id, target, () =>
+        withRetry(() => send(bot), {
+          ...DELIVERY_RETRY,
+          label: `${target.type}:${target.id} via bot ${bot.id}`,
+        })
+      )));
     const errors: unknown[] = [];
     results.forEach((result, index) => {
       if (result.status === "rejected") {

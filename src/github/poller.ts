@@ -5,6 +5,15 @@ import { routeEvent } from "../handlers";
 import { IBotClient } from "../bot/types";
 
 /**
+ * Bounded event retry: a failing event is attempted once per poll round and
+ * dropped (with the cursor advanced past it) after this many rounds, so one
+ * permanently broken event/target can never stall a repository forever.
+ */
+export const MAX_EVENT_ATTEMPTS = 3;
+const FAILURE_TTL_MS = 60 * 60 * 1000;
+const MAX_TRACKED_FAILURES = 500;
+
+/**
  * GitHub Event Poller - polls the GitHub Events API for subscribed repos.
  */
 export class GitHubEventPoller {
@@ -13,6 +22,8 @@ export class GitHubEventPoller {
   private isPolling = false;
   private hasInitialized = false;
   private generation = 0;
+  /** In-memory, bounded per-event attempt counter. No disk queue is used. */
+  private eventFailures = new Map<string, { attempts: number; firstAt: number }>();
 
   constructor(bot: IBotClient) {
     this.bot = bot;
@@ -225,16 +236,53 @@ export class GitHubEventPoller {
         }
         // Unhandled events and empty normalized payloads are consumed too.
         lastProcessedId = String(event.id);
+        this.eventFailures.delete(`${repoFullName}#${event.id}`);
       } catch (e: any) {
-        console.error(`[Poller] Failed to process event ${event.type} (#${event.id}):`, e.message);
-        // Do not deliver or advance beyond a failed event. The next round
-        // retries it without relying on a dedup TTL for later successes.
-        break;
+        const attempt = this.recordEventFailure(repoFullName, event.id);
+        console.error(
+          `[Poller] Failed to process event ${event.type} (#${event.id}), attempt ${attempt}/${MAX_EVENT_ATTEMPTS}:`,
+          e.message
+        );
+        if (attempt < MAX_EVENT_ATTEMPTS) {
+          // Do not advance past a failed event yet: the next poll round
+          // retries it, and only failed targets are re-sent thanks to the
+          // per-target delivery cache.
+          break;
+        }
+        // Bounded retries exhausted: skip this event so later pushes continue.
+        console.error(
+          `[Poller] Giving up on event ${event.type} (#${event.id}) after ${attempt} attempts; skipping it so later events keep flowing.`
+        );
+        this.eventFailures.delete(`${repoFullName}#${event.id}`);
+        lastProcessedId = String(event.id);
       }
     }
 
     if (lastProcessedId) {
       setLastEventId(repoFullName, lastProcessedId);
+    }
+  }
+
+  /** Count one failed attempt for a repo event, keeping the map bounded. */
+  private recordEventFailure(repoFullName: string, eventId: string | number): number {
+    this.pruneEventFailures();
+    const key = `${repoFullName}#${eventId}`;
+    const existing = this.eventFailures.get(key);
+    const attempts = (existing?.attempts ?? 0) + 1;
+    this.eventFailures.set(key, { attempts, firstAt: existing?.firstAt ?? Date.now() });
+    return attempts;
+  }
+
+  /** Drop attempts that are stale or beyond the tracked-size cap. */
+  private pruneEventFailures(): void {
+    const now = Date.now();
+    for (const [key, entry] of this.eventFailures) {
+      if (now - entry.firstAt > FAILURE_TTL_MS) this.eventFailures.delete(key);
+    }
+    while (this.eventFailures.size > MAX_TRACKED_FAILURES) {
+      const oldest = this.eventFailures.keys().next().value;
+      if (oldest === undefined) break;
+      this.eventFailures.delete(oldest);
     }
   }
 

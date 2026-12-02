@@ -2,6 +2,7 @@ import { renderTemplate, markdownToHtml } from "../renderer";
 import { getAvatarUrl } from "../github/api";
 import { findSubscribers } from "../config";
 import { IBotClient } from "../bot/types";
+import { deliverToTargets } from "./delivery";
 import { escapeHtml, formatShanghaiTime } from "../utils";
 
 export async function handleRelease(
@@ -44,13 +45,9 @@ export async function handleRelease(
 
   } catch (e) {
     console.error("[Handler:Release] Render failed, sending text:", e);
-    for (const target of subscribers) {
-      await bot.sendTextToTarget(target, fallbackText);
-    }
+    await deliverToTargets(bot, subscribers, (b, target) => b.sendTextToTarget(target, fallbackText), "Release");
     return;
   }
 
-  for (const target of subscribers) {
-    await bot.sendImageToTarget(target, image, fallbackText);
-  }
+  await deliverToTargets(bot, subscribers, (b, target) => b.sendImageToTarget(target, image, fallbackText), "Release");
 }
